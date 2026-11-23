@@ -11,6 +11,7 @@
 - Before implementation, provide: smallest schema, API contract, state transition table, security assumptions, new/updated tests, and a list of explicit product decisions required.
 - Await owner approval for real money movement, payment-related changes, permissions, dispute resolution rules, historical edits, and any change in product scope.
 - Keep code reviewable: modest patches, clear file responsibilities, migrations, and direct explanations of key choices.
+- Maintain `docs/CODE_REVIEW_MAP.md` when a development task changes important data structures or identifiers, API request/response shapes, database relationships, authentication/authorization/idempotency flows, frontend navigation or state behavior, or significant end-to-end workflows. Update only affected sections and keep examples coherent. Trivial refactoring that preserves the documented behavior does not require a documentation change.
 
 ## Nonnegotiable safety/correctness rules
 - Never store, access, or transfer live P2P funds or payment credentials. External payment links only unless separately authorized after provider/compliance review.

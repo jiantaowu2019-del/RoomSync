@@ -1,8 +1,10 @@
-# RoomSync — Vertical Slice 2
+# RoomSync — Through Slice 3A
 
 RoomSync splits a group expense in USD and tracks each member's outstanding
 share from payment report through receipt confirmation. Alex, Sam, Casey, and
-Jordan are the demo accounts for the first Slice 2 delivery.
+Jordan are the demo accounts. Slice 3A adds per-share disputes and append-only
+responses, independent of financial settlement. Proposals, voting, adjustments,
+closure and reminder policies remain future work.
 
 ## Run locally on Windows
 
@@ -120,6 +122,7 @@ the reserved mock host with a synthetic destination.
    `pay.example.test` host is a placeholder. The automated browser test
    intercepts it and serves a mock payment page. Verify that the outstanding
    balance is still $30 and no payment is reported.
+   Choose **Continue later** in the return prompt before using the direct report button.
 3. As Sam, report $30 paid. The full balance remains outstanding and the payment
    link is hidden. Refresh Alex's view and reject the pending report with a reason.
 4. Refresh Sam's view. Check the rejected report, reason, and restored link, then report again.
@@ -227,4 +230,7 @@ requires owner approval and an explicit allowlist in code.
 RoomSync stores reports and recipient attestations. The destination handles any
 separate payment interaction.
 
-See [design](docs/DESIGN.md), [test plan](docs/TEST_PLAN.md), and [PRD](docs/PRD.md).
+See [PRD](docs/PRD.md) for product rules, [design](docs/DESIGN.md) for technical
+decisions, [test plan](docs/TEST_PLAN.md) for acceptance, and the
+[code review map](docs/CODE_REVIEW_MAP.md) for the data dictionary, relationships
+and event-to-database reading paths.

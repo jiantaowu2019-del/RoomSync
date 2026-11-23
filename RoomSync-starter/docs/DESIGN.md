@@ -4,6 +4,8 @@ Approved scope recorded in the owner’s Design Review. The PRD remains the prod
 
 The Slice 1 sections preserve the original baseline; the Slice 2B section below
 supersedes its full-balance-only report restriction for all unsettled shares.
+Later slice sections describe the current additions. For a workflow-oriented
+guide to actual identifiers and call chains, see [CODE_REVIEW_MAP](CODE_REVIEW_MAP.md).
 
 ## Slice 1 workflow and storage
 
@@ -52,7 +54,7 @@ example values for any legacy seeded account.
 | Route | Access and operation |
 | --- | --- |
 | POST /api/session | Log in as a seeded user. |
-| GET /api/session | Get the viewer and the other seeded member. |
+| GET /api/session | Get the signed-in viewer. |
 | DELETE /api/session | End the viewer's session. |
 | GET /api/expenses | List the viewer's expenses. |
 | POST /api/expenses | Create an equal split with the other seeded member. The viewer is the original payer. |
