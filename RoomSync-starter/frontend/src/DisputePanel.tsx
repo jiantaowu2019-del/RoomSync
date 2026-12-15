@@ -1,6 +1,7 @@
 import { useId, useState, type FormEvent } from "react";
-import { money, parseCents, type Share } from "./api";
+import { money, parseCents, type Dispute, type Share } from "./api";
 import { emptyStatement, readStatement, saveStatement, type StatementDraft } from "./statementDraft";
+import { readClosure, type ClosureDraft } from "./disputeLifecycle";
 
 export type SaveStatement = (path: string, draft: StatementDraft) => Promise<boolean>;
 
@@ -44,22 +45,62 @@ function StatementForm({ actorId, path, opening, available, remaining, busy, sav
   </form>;
 }
 
-export function DisputePanel({ actorId, share, groupVisible, busy, save }: {
-  actorId: number; share: Share; groupVisible: boolean; busy: boolean; save: SaveStatement;
+type CloseDispute = (disputeId: number, draft: ClosureDraft) => Promise<boolean>;
+const statusLabel = { OPEN: "Open", RESOLVED: "Resolved", WITHDRAWN: "Withdrawn" };
+
+function TerminalActions({ actorId, share, thread, busy, close }: {
+  actorId: number; share: Share; thread: Dispute; busy: boolean; close: CloseDispute;
 }) {
-  const thread = share.dispute;
+  const [pending, setPending] = useState(() => readClosure(actorId, thread.id));
+
+  async function act(kind: "resolve" | "withdraw") {
+    const draft: ClosureDraft = pending ?? {
+      key: crypto.randomUUID(), kind, revision: share.active_dispute_revision ?? "", attempted: false,
+    };
+    if (!pending && !window.confirm(
+      `${kind === "resolve" ? "Accept the current recorded outcome and resolve" : "Withdraw"} dispute #${thread.id}?\n` +
+      `Claim: ${money(thread.claimed_minor)}\nConfirmed cash: ${money(share.confirmed_minor)}\n` +
+      `Waiver: ${money(share.waived_minor)}\nRemaining: ${money(share.outstanding_minor)}\n` +
+      "This thread will become read-only and cannot reopen. This action does not change the balance.",
+    )) return;
+    if (await close(thread.id, draft)) setPending(null);
+    else setPending(readClosure(actorId, thread.id));
+  }
+
+  if (pending) return <div>
+    <p>The previous {pending.kind} action has an unknown result. Recover the original operation.</p>
+    <button disabled={busy} onClick={() => void act(pending.kind)}>Retry {pending.kind}</button>
+  </div>;
+  if (thread.status !== "OPEN") return null;
+  return <div className="actions">
+    <button disabled={busy} onClick={() => void act("resolve")}>Resolve dispute</button>
+    <button className="quiet" disabled={busy} onClick={() => void act("withdraw")}>Withdraw dispute</button>
+  </div>;
+}
+
+export function DisputePanel({ actorId, share, groupVisible, busy, save, close }: {
+  actorId: number; share: Share; groupVisible: boolean; busy: boolean; save: SaveStatement; close: CloseDispute;
+}) {
+  const active = share.disputes.find(thread => thread.id === share.active_dispute_id);
+  const latest = share.disputes.at(-1);
   const debtor = actorId === share.debtor_id;
   const party = debtor || actorId === share.recipient_id;
-  if (!thread && !debtor) return null;
+  if (share.disputes.length === 0 && !debtor) return null;
   return <section className="dispute-panel" aria-label={`${share.debtor}'s dispute`}>
-    <h4>Dispute{thread ? " · Open" : ""}</h4>
+    <h4>Dispute{latest ? " · " + statusLabel[active?.status ?? latest.status] : ""}</h4>
     <p>{groupVisible ? "The full dispute and responses are visible to active group members."
       : "Only the original two participants can see this dispute."}</p>
     <p>Disputes and responses do not change the balance or stop payments.</p>
-    {debtor && <StatementForm actorId={actorId} path={`/shares/${share.id}/disputes`}
-      opening available={!thread && share.outstanding_minor > 0} remaining={share.outstanding_minor} busy={busy} save={save} />}
-    {!thread && share.outstanding_minor === 0 && <p>Settled shares cannot accept a new dispute.</p>}
-    {thread && <>
+    {debtor && <>
+      {!active && latest && share.outstanding_minor > 0 && <p>Open a new dispute linked to dispute #{latest.id}. Closed threads cannot reopen.</p>}
+      <StatementForm key={`opening:${share.id}:${latest?.id ?? 0}`} actorId={actorId} path={`/shares/${share.id}/disputes`}
+        opening available={!active && share.outstanding_minor > 0} remaining={share.outstanding_minor} busy={busy} save={save} />
+    </>}
+    {!active && share.outstanding_minor === 0 && <p>Settled shares cannot accept a new dispute.</p>}
+    {share.disputes.length > 0 && <h5>Dispute history</h5>}
+    {share.disputes.map(thread => <section className="dispute-thread" aria-label={`Dispute #${thread.id}`} key={thread.id}>
+      <h5>#{thread.id} · {statusLabel[thread.status]}{thread.status !== "OPEN" ? " · Read-only" : ""}</h5>
+      {thread.previous_dispute_id !== null && <p>Linked to dispute #{thread.previous_dispute_id}</p>}
       <p>Current balance: {money(share.outstanding_minor)}</p>
       <p>Claimed when opened: {money(thread.claimed_minor)}</p>
       <p>Balance when opened: {money(thread.outstanding_at_open_minor)}</p>
@@ -69,8 +110,14 @@ export function DisputePanel({ actorId, share, groupVisible, busy, save }: {
         <strong>{response.author}</strong><time dateTime={response.created_at}>{new Date(response.created_at).toLocaleString()}</time>
         <p className="statement-body">{response.body}</p>
       </li>)}</ol>
-      {party && <StatementForm key={thread.id} actorId={actorId} path={`/disputes/${thread.id}/responses`}
-        opening={false} available remaining={share.outstanding_minor} busy={busy} save={save} />}
-    </>}
+      {thread.lifecycle_event && <p>
+        {statusLabel[thread.status]} by {thread.lifecycle_event.actor}
+        <time dateTime={thread.lifecycle_event.created_at}>{new Date(thread.lifecycle_event.created_at).toLocaleString()}</time>.
+        Recorded outcome: cash {money(thread.lifecycle_event.outcome.confirmed_minor)}, waiver {money(thread.lifecycle_event.outcome.waived_minor)}, remaining {money(thread.lifecycle_event.outcome.outstanding_minor)}.
+      </p>}
+      {party && <StatementForm actorId={actorId} path={`/disputes/${thread.id}/responses`}
+        opening={false} available={thread.status === "OPEN"} remaining={share.outstanding_minor} busy={busy} save={save} />}
+      {debtor && <TerminalActions actorId={actorId} share={share} thread={thread} busy={busy} close={close} />}
+    </section>)}
   </section>;
 }

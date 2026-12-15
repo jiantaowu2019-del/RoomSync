@@ -1,4 +1,8 @@
+import hashlib
+import json
+
 from fastapi import HTTPException
+from psycopg2.extras import Json
 
 from . import ledger
 
@@ -35,26 +39,32 @@ def authorize_response(cur, dispute_id, actor_id):
 def create_dispute(cur, share, actor_id, amount_minor, reason):
     # The same Share lock serializes creation with receipt confirmation.
     balance = ledger.locked_balance(cur, share["id"])
-    cur.execute("SELECT 1 FROM disputes WHERE share_id = %s", (share["id"],))
+    cur.execute("SELECT 1 FROM open_disputes WHERE share_id = %s", (share["id"],))
     if cur.fetchone():
-        raise HTTPException(409, "This share already has a dispute thread.")
+        raise HTTPException(409, "This share already has an Open dispute.")
     if balance["outstanding_minor"] == 0:
         raise HTTPException(409, "A settled share cannot accept a new dispute.")
     if amount_minor <= 0 or amount_minor > balance["outstanding_minor"]:
         raise HTTPException(422, "The dispute amount must fit the current outstanding balance.")
+    cur.execute("SELECT id FROM disputes WHERE share_id = %s ORDER BY id DESC LIMIT 1", (share["id"],))
+    previous = cur.fetchone()
+    previous_id = previous["id"] if previous else None
     cur.execute("""
-        INSERT INTO disputes (share_id, opened_by, claimed_minor, outstanding_at_open_minor, reason)
-        VALUES (%s, %s, %s, %s, %s) RETURNING id
-    """, (share["id"], actor_id, amount_minor, balance["outstanding_minor"], reason))
+        INSERT INTO disputes (share_id, opened_by, claimed_minor, outstanding_at_open_minor, reason, previous_dispute_id)
+        VALUES (%s, %s, %s, %s, %s, %s) RETURNING id
+    """, (share["id"], actor_id, amount_minor, balance["outstanding_minor"], reason, previous_id))
     dispute_id = cur.fetchone()["id"]
     ledger.audit(cur, share["expense_id"], actor_id, "DISPUTE_OPENED", {
         "dispute_id": dispute_id, "share_id": share["id"], "claimed_minor": amount_minor,
         "outstanding_at_open_minor": balance["outstanding_minor"],
+        "previous_dispute_id": previous_id,
     })
     return {"id": dispute_id, "status": "OPEN"}
 
 
 def add_response(cur, dispute, actor_id, body):
+    ledger.locked_balance(cur, dispute["share_id"])
+    require_open(cur, dispute["id"])
     cur.execute("""
         INSERT INTO dispute_responses (dispute_id, author_id, body)
         VALUES (%s, %s, %s) RETURNING id
@@ -66,26 +76,93 @@ def add_response(cur, dispute, actor_id, body):
     return {"id": response_id}
 
 
+def require_open(cur, dispute_id):
+    cur.execute("SELECT 1 FROM open_disputes WHERE dispute_id = %s", (dispute_id,))
+    if cur.fetchone() is None:
+        raise HTTPException(409, "This dispute is read-only and cannot reopen.")
+
+
+def authorize_closure(cur, dispute_id, actor_id):
+    dispute = authorize_response(cur, dispute_id, actor_id)
+    if dispute["debtor_id"] != actor_id:
+        raise HTTPException(403, "Only this dispute's debtor can resolve or withdraw it.")
+    return dispute
+
+
+def outcome_snapshot(share, thread):
+    return {
+        "amount_minor": share["amount_minor"], "confirmed_minor": share["confirmed_minor"],
+        "waived_minor": share["waived_minor"], "outstanding_minor": share["outstanding_minor"],
+        "last_response_id": max((r["id"] for r in thread["responses"]), default=None),
+        "last_waiver_id": max((w["id"] for w in share["waivers"]), default=None),
+        "payments": [[p["id"], p["status"]] for p in sorted(share["payments"], key=lambda p: p["id"])],
+    }
+
+
+def outcome_revision(snapshot):
+    return hashlib.sha256(json.dumps(snapshot, sort_keys=True).encode()).hexdigest()
+
+
+def close_dispute(cur, dispute, actor_id, kind, expected_revision=None):
+    balance = ledger.locked_balance(cur, dispute["share_id"])
+    require_open(cur, dispute["id"])
+    cur.execute("SELECT id FROM dispute_responses WHERE dispute_id = %s ORDER BY id DESC LIMIT 1", (dispute["id"],))
+    responses = cur.fetchall()
+    cur.execute("SELECT adjustment_id AS id FROM share_adjustments WHERE share_id = %s ORDER BY adjustment_id DESC LIMIT 1", (dispute["share_id"],))
+    balance["waivers"] = cur.fetchall()
+    cur.execute("""
+        SELECT p.id, COALESCE(d.kind, 'REPORTED') AS status FROM payments p
+        LEFT JOIN payment_decisions d ON d.payment_id = p.id WHERE p.share_id = %s ORDER BY p.id
+    """, (dispute["share_id"],))
+    balance["payments"] = cur.fetchall()
+    snapshot = outcome_snapshot(balance, {"responses": responses})
+    if kind == "RESOLVED" and expected_revision != outcome_revision(snapshot):
+        raise HTTPException(409, "The recorded outcome changed. Refresh and review it before resolving.")
+    cur.execute("""
+        INSERT INTO dispute_lifecycle_events (dispute_id, actor_id, kind, outcome)
+        VALUES (%s, %s, %s, %s) RETURNING id
+    """, (dispute["id"], actor_id, kind, Json(snapshot)))
+    event_id = cur.fetchone()["id"]
+    ledger.audit(cur, dispute["expense_id"], actor_id, f"DISPUTE_{kind}", {
+        "dispute_id": dispute["id"], "share_id": dispute["share_id"], "lifecycle_event_id": event_id,
+    })
+    return {"id": dispute["id"], "status": kind, "event_id": event_id}
+
+
 def attach_threads(cur, shares):
     """Attach two independent batch reads to already-authorized, calculated shares."""
     shares_by_id = {share["id"]: share for share in shares}
     for share in shares:
         share["dispute"] = None
+        share["disputes"] = []
+        share["active_dispute_id"] = None
+        share["active_dispute_revision"] = None
     if not shares_by_id:
         return
 
     # Never join responses into the payment SUM: one receipt could appear many times.
     cur.execute("""
-        SELECT d.*, m.display_name AS opened_by_name
+        SELECT d.*, m.display_name AS opened_by_name, COALESCE(e.kind, 'OPEN') AS status,
+               e.id AS event_id, e.actor_id AS event_actor_id, a.display_name AS event_actor,
+               e.created_at AS event_at, e.outcome AS event_outcome
         FROM disputes d JOIN members m ON m.id = d.opened_by
+        LEFT JOIN dispute_lifecycle_events e ON e.dispute_id = d.id
+        LEFT JOIN members a ON a.id = e.actor_id
         WHERE d.share_id = ANY(%s) ORDER BY d.id
     """, (list(shares_by_id),))
     threads_by_id = {}
     for thread in cur.fetchall():
-        thread["status"] = "OPEN"
+        event_id = thread.pop("event_id")
+        actor_id, actor, at, outcome = (thread.pop(key) for key in ("event_actor_id", "event_actor", "event_at", "event_outcome"))
+        thread["lifecycle_event"] = ({"id": event_id, "actor_id": actor_id, "actor": actor,
+                                      "kind": thread["status"], "created_at": at, "outcome": outcome}
+                                     if event_id is not None else None)
         thread["responses"] = []
         threads_by_id[thread["id"]] = thread
         shares_by_id[thread["share_id"]]["dispute"] = thread
+        shares_by_id[thread["share_id"]]["disputes"].append(thread)
+        if thread["status"] == "OPEN":
+            shares_by_id[thread["share_id"]]["active_dispute_id"] = thread["id"]
     if not threads_by_id:
         return
 
@@ -96,3 +173,7 @@ def attach_threads(cur, shares):
     """, (list(threads_by_id),))
     for response in cur.fetchall():
         threads_by_id[response["dispute_id"]]["responses"].append(response)
+    for share in shares:
+        if share["active_dispute_id"] is not None:
+            thread = threads_by_id[share["active_dispute_id"]]
+            share["active_dispute_revision"] = outcome_revision(outcome_snapshot(share, thread))

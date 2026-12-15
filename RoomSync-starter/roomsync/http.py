@@ -10,7 +10,7 @@ from fastapi.staticfiles import StaticFiles
 from psycopg2.extras import Json
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 
-from . import disputes, groups, ledger
+from . import adjustments, disputes, groups, ledger
 from .auth import COOKIE, SESSION_LIFETIME, authenticate, session_token_hash, viewer
 from .config import Settings
 from .db import connect
@@ -66,6 +66,10 @@ class Rejection(Payload):
     reason: NonBlankReason
 
 
+class NewWaiver(Amount):
+    reason: NonBlankReason
+
+
 class NewDispute(Payload):
     amount_minor: Money
     reason: Statement
@@ -73,6 +77,10 @@ class NewDispute(Payload):
 
 class DisputeResponse(Payload):
     body: Statement
+
+
+class DisputeResolution(Payload):
+    outcome_revision: Annotated[str, Field(pattern=r"^[a-f0-9]{64}$")]
 
 
 def idempotent(cur, actor_id, request_key, route, payload, operation):
@@ -213,8 +221,17 @@ def create_app(settings: Settings | None = None):
             cur.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY")
             actor = viewer(cur, request)["id"]
             expense = ledger.expense_detail(cur, expense_id, actor, settings.links)
+            adjustments.attach_history(cur, expense["shares"])
             disputes.attach_threads(cur, expense["shares"])
             return expense
+
+    @app.post("/api/shares/{share_id}/waivers", status_code=201)
+    def waive_share(share_id: ResourceId, payload: NewWaiver, request: Request, key: RequestKey):
+        with connect(settings.database_url) as db, db.cursor() as cur:
+            actor = viewer(cur, request)["id"]
+            share = adjustments.authorize_waiver(cur, share_id, actor)
+            return idempotent(cur, actor, key, f"waive:{share_id}", payload,
+                              lambda: adjustments.waive(cur, share, actor, payload.amount_minor, payload.reason))
 
     @app.post("/api/shares/{share_id}/disputes", status_code=201)
     def open_dispute(share_id: ResourceId, payload: NewDispute, request: Request, key: RequestKey):
@@ -231,6 +248,22 @@ def create_app(settings: Settings | None = None):
             dispute = disputes.authorize_response(cur, dispute_id, actor)
             return idempotent(cur, actor, key, f"dispute-response:{dispute_id}", payload,
                               lambda: disputes.add_response(cur, dispute, actor, payload.body))
+
+    @app.post("/api/disputes/{dispute_id}/resolve")
+    def resolve_dispute(dispute_id: ResourceId, payload: DisputeResolution, request: Request, key: RequestKey):
+        with connect(settings.database_url) as db, db.cursor() as cur:
+            actor = viewer(cur, request)["id"]
+            dispute = disputes.authorize_closure(cur, dispute_id, actor)
+            return idempotent(cur, actor, key, f"resolve-dispute:{dispute_id}", payload,
+                              lambda: disputes.close_dispute(cur, dispute, actor, "RESOLVED", payload.outcome_revision))
+
+    @app.post("/api/disputes/{dispute_id}/withdraw")
+    def withdraw_dispute(dispute_id: ResourceId, payload: Payload, request: Request, key: RequestKey):
+        with connect(settings.database_url) as db, db.cursor() as cur:
+            actor = viewer(cur, request)["id"]
+            dispute = disputes.authorize_closure(cur, dispute_id, actor)
+            return idempotent(cur, actor, key, f"withdraw-dispute:{dispute_id}", payload,
+                              lambda: disputes.close_dispute(cur, dispute, actor, "WITHDRAWN"))
 
     @app.post("/api/shares/{share_id}/payments", status_code=201)
     def report(share_id: ResourceId, payload: Amount, request: Request, key: RequestKey):

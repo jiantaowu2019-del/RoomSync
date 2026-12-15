@@ -3,8 +3,9 @@
 ## Slice 1 acceptance
 
 Use separate sessions for Alex and Sam and a mock external payment link. Alex
-creates a $60 expense. Sam owes $30 to Alex. Only Alex's manual confirmation
-reduces the outstanding balance.
+creates a $60 expense. Sam owes $30 to Alex. In this original payment workflow,
+only Alex's manual confirmation reduces the balance. W-series separately covers
+the new recipient-authorized waiver path.
 
 | ID | Scenario | Expected outcome |
 | --- | --- | --- |
@@ -79,6 +80,100 @@ automatic refresh and draft preservation, using isolated databases and mock link
 
 Use mock links and isolated test schemas. Re-run Slice 1, 2A and 2B suites,
 the TypeScript build and browser navigation/refresh regressions.
+
+## Slice 3 recipient waiver acceptance
+
+Use Sam as payer/recipient, with Alex, Casey and Jordan in the $100 split.
+All original allocations are $25. Alex reports $18, Sam confirms, and Alex opens
+a $5 dispute while $7 remains. Do not use real payment services.
+
+| ID | Scenario | Expected outcome |
+| --- | --- | --- |
+| W01 | Sam waives $5 with a reason | Alex shows Original $25, Confirmed cash $18, Waiver $5, Remaining $2. Other shares stay $25; Expense stays OPEN at $52. Original claim/replies remain OPEN and unchanged. |
+| W02 | Try debtor/creator/observer, outsider, pending invitee, no Session or wrong Origin | Only recipient with expense access succeeds; unauthorized writes/history reads fail without financial/audit mutation. Lost access is checked before same-key replay. |
+| W03 | Zero/negative/fractional/over-balance/unsafe amount, blank/NUL/oversized reason or forged extra field | Reject. A positive 1-cent waiver is valid; zero-balance shares reject a fresh waiver. |
+| W04 | Same-key lost response, conflicting reuse, then a new intentional equal waiver | Replay original ID/result with one audit. Conflicting reuse fails; an intentional new key can create another valid adjustment. Recover a full-waiver response after reload even though current balance is zero. |
+| W05 | Race waivers, including same-key requests | Latest Share balance is used; no negative balance, duplicate fact or duplicate concession. Same-key requests recover one result. |
+| W06 | Race final $7 confirmation and $5 waiver against $7 remaining | Test both deterministic lock orders. Receipt first: cash $25, waiver $0, remaining $0 and waiver rejected. Waiver first: cash $18, waiver $5, remaining $2 and $7 confirmation rejected. No automatic report rewrite. |
+| W07 | Fail after adjustment/audit insert or mutate adjustment facts | Parent, line, audit and retry result roll back together; same key can retry. UPDATE/DELETE/TRUNCATE are blocked. Line amount, identity and cross-Expense constraints reject invalid data. |
+| W08 | Multiple waivers/receipts/replies; full waiver with no cash | Histories do not multiply one another. A fully waived share may be Settled with $0 confirmed cash; it has no invented Payment. Existing Open thread remains visible/respondable after settlement/reload. |
+| W09 | Migrate real pre-waiver 3A schema with partial, pending, rejected, settled and one-cent records | Original financial/discussion tables are identical. Cash totals retain their receipt meaning and waiver starts at zero. Legacy privacy and pending decisions remain valid. Migration is repeatable. |
+| W10 | API acknowledges waiver but detail refresh fails | Show recorded-success notice, clear acknowledged draft, do not offer an uncertain retry or duplicate POST. A later refresh displays the saved result. |
+
+Backend evidence: `tests/test_recipient_waivers.py`. Browser evidence:
+`frontend/tests/recipient-waivers.spec.ts`. Retain full Slice 1, 2A, 2B and 3A
+regressions. Typecheck and build the frontend; use isolated test schemas and
+verify teardown on Windows. No lifecycle/voting/reminder implementation is part
+of W-series acceptance. T10 remains Deferred.
+
+### Owner manual walkthrough
+
+Use four private browser profiles/sessions. Create/accept a four-person group;
+Sam posts $100 with all four participants. Alex reports $18 and Sam confirms it.
+Alex opens a $5 dispute and Sam can add replies. Sam's Alex-share panel previews
+a $5 waiver with a reason and unchanged $18 cash; explicitly confirm it.
+
+Alex, Casey and Jordan must see the waiver after focus refresh or foreground poll,
+but have no waiver control on Alex's share. Reload Alex/Sam and verify $18/$5/$2,
+the $5 original claim, all replies, and $25 each for Casey/Jordan. Waiver itself
+does not use the separate Resolve/Withdraw controls. No proposal or reminder
+controls are delivered. For the separate
+full-waiver check, Sam can waive the remaining $2: financial share settles, the
+dispute stays OPEN, and the original parties can continue responses.
+
+## Slice 3 lifecycle and historical dispute acceptance
+
+These cases supersede the 3A lifetime-one-thread and always-Open baseline.
+Financial settlement and explicit dispute closure remain independent.
+
+| ID | Scenario | Expected outcome |
+| --- | --- | --- |
+| L01 | Sam pays $100/four; Alex cash $18, claim $5 with two replies, waiver $3; Alex Resolves at $4 | Resolve is allowed; cash $18, waiver $3, remaining $4 and other shares unchanged. Thread becomes RESOLVED/read-only; immutable debtor/time/outcome event and audit exist. |
+| L02 | New claim up to $4 after Resolve, then Withdraw | New thread links the original ID. At most one Open; withdrawal preserves $4 balance. Both histories/replies and original waiver remain visible after reload to every authorized viewer. Closed threads cannot reopen or accept fresh replies. |
+| L03 | Recipient/observer/outsider/pending invitee/anonymous/wrong Origin attempts closure; old-key replay after access loss | Only debtor with expense access can close. Group/legacy read rules remain unchanged. Authorization precedes replay; rejected attempts create no lifecycle/audit/retry result. |
+| L04 | Same-key sequential/concurrent replay, changed operation reuse, lost response followed by reload, and old replay after successor creation | One terminal event/audit per thread. Retry uses original key and result, including after closure; conflicting reuse fails. Old replay never closes a successor. Later intentional operations use new keys. Acknowledged success followed by failed detail read reports success without offering uncertain resubmission. |
+| L05 | Inject audit failure after event/index mutation for both terminal actions | Event, Open-index change, audit and retry result roll back together; same key can retry successfully. No financial fact changes. |
+| L06 | Race two new openings; reply versus Resolve/Withdraw in both Share-lock orders; race terminal actions | One Open only. Reply first invalidates an older Resolve revision, but may precede Withdraw. Close first rejects a new reply. At most one terminal action succeeds; histories and money remain consistent. |
+| L07 | New reply, receipt or waiver after displayed outcome; cancel confirmation dialog | Stale Resolve is 409, refresh/review permits a new confirmation. Cancelling the dialog writes nothing. Withdraw records the locked latest outcome. |
+| L08 | Fully settle by cash/waiver while thread Open, reply, explicitly close and reload | Existing Open thread remains accessible/respondable. Zero-balance Share cannot create a new claim before or after closure. Closed history remains visible/read-only; settlement never resolves automatically. |
+| L09 | Upgrade a real 001-004 schema with waiver, original thread/reply, group and private legacy pending reports | All original financial/discussion/audit/retry facts preserve IDs and values. Old thread becomes Open without invented closing events. Migration is repeatable; legacy pending confirmation and private lifecycle operations work. |
+| L10 | Mutate terminal facts/Open index directly; bypass API to insert second Open thread | Immutable events reject UPDATE/DELETE/TRUNCATE; direct index mutation fails; database uniqueness rejects second Open. Failed inserts leave original history intact. |
+| L11 | Background focus refresh with unsent linked-claim draft; reload a chosen expense | Draft text/amount and exact expense URL remain. Terminal action success refreshes actor immediately; existing foreground/focus/12-second behavior remains unchanged. |
+
+Backend evidence: `tests/test_dispute_lifecycle.py`; browser evidence:
+`frontend/tests/dispute-lifecycle.spec.ts`. Retain all Slice 1-3A, partial-payment,
+navigation, payment-return, settlement/discussion and waiver regressions. Run
+full backend and Playwright suites plus TypeScript/build in isolated test schemas.
+Do not run setup against development data as part of automated acceptance.
+
+### Lifecycle owner walkthrough
+
+1. Stop the web server; keep the existing database/container. Rebuild the frontend,
+   load existing environment settings and run `python -m roomsync.setup` with the
+   existing virtual environment to apply migration 005; restart Uvicorn as README
+   describes. Do not recreate volumes or change passwords.
+2. In four independent sessions, use an accepted group. Sam posts $100 for all
+   four. Alex reports $18; Sam confirms. Alex opens $5 claim and Sam adds two
+   responses. Sam waives $3 with a reason. All viewers see $25/$18/$3/$4, original
+   $5 claim and Open thread. Casey/Jordan each still owe $25.
+3. Alex selects Resolve, cancels once and verifies Open, then confirms acceptance
+   of the $4 recorded outcome. Reload Alex/Sam: Resolved/read-only history,
+   closing actor/time, two responses and unchanged money. Sam cannot close it.
+4. Alex opens a new $4 claim linked to the previous ID, then confirms Withdraw.
+   Reload: both closed threads and waiver history remain visible; no new reply
+   controls on either thread. Remaining is still $4. Other members can read only.
+5. In a separate positive-balance Open thread, settle the Share fully and reload.
+   Existing thread stays Open and accepts authorized replies; no new claim is
+   allowed. Explicitly close it and verify retained read-only history at $0.
+
+Walkthrough order for code review: `DisputePanel.TerminalActions` ->
+`Ledger.closeDispute` -> `disputeLifecycle.submitClosure` ->
+`http.resolve_dispute/withdraw_dispute` -> `disputes.authorize_closure` ->
+`http.idempotent` -> `disputes.close_dispute` / migration 005 triggers ->
+`ledger.audit` / transaction commit. Then read `http.get_expense` ->
+`ledger.expense_detail` -> `adjustments.attach_history` ->
+`disputes.attach_threads`, followed by L01/L06/L09 backend tests and the browser
+resolve/new-linked/withdraw test. Discussion rows never enter the financial SUM.
 
 ## Future slice acceptance
 

@@ -86,7 +86,7 @@ test("partial receipts and rejected reports retain their amounts and history", a
     await expect(alex.locator(".balance")).toContainText("$80.00");
     await refresh(sam);
     await expect(samShare(sam)).toContainText("Partially settled");
-    await expect(samShare(sam)).toContainText("Confirmed: $10.00");
+    await expect(samShare(sam)).toContainText("Confirmed cash: $10.00");
     await expect(samShare(sam).getByLabel("Payment amount (USD)")).toHaveValue("20.00");
 
     await send(sam, "5.00", "Report $5.00 paid");

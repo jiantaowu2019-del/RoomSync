@@ -102,7 +102,7 @@ test("two responses preserve a single receipt and the original claim through lat
     const detail = await (await sam.request.get(origin + "/api/expenses/" + expenseId)).json();
     expect(detail.shares[0].confirmed_minor).toBe(1000);
     expect(detail.shares[0].outstanding_minor).toBe(2000);
-    await expect(share(sam)).toContainText("Original share: $30.00 · Confirmed: $10.00");
+    await expect(share(sam)).toContainText("Original share: $30.00 · Confirmed cash: $10.00");
     await expect(share(sam)).toContainText("Remaining: $20.00");
 
     await report(sam, "18.00");

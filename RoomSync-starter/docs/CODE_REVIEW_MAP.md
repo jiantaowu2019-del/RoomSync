@@ -1,4 +1,4 @@
-# RoomSync code review map — through Slice 3A
+# RoomSync code review map — delivered Slice 3 features
 
 Use this as a reading guide to the code, not a new source of product rules.
 [PRD](PRD.md) defines approved behavior, [DESIGN](DESIGN.md) describes the
@@ -8,7 +8,7 @@ application directory containing `AGENTS.md`. Search for the named symbol;
 function names are more durable than copied line numbers.
 
 Jump to [dictionary](#a-important-data-dictionary), [relationships](#b-object-relationship-map),
-[workflows](#c-four-end-to-end-workflows), [lifecycles](#d-key-lifecycles),
+[workflows](#c-end-to-end-workflows), [lifecycles](#d-key-lifecycles),
 or [lookup index](#e-quick-lookup-index).
 
 All values in this document are one **fictional dataset**, never a dump of local
@@ -24,6 +24,7 @@ Credentials, cookies and connection secrets are omitted.
 | Receipt | Payment 90: Sam reports 1000 on Share 70; Alex confirms 1000 |
 | Dispute | 100: Sam claims 500 on Share 70 while its balance is 2000 |
 | Responses | 110 and 111: two explanations by Alex on Dispute 100 |
+| Waiver continuation | Adjustment 120: Alex waives 500 on Share 70 after the two responses; cash stays 1000 and remaining becomes 1500 |
 
 ## A. Important data dictionary
 
@@ -74,10 +75,14 @@ commands load `.env` into that environment. Do not paste local values into revie
 | `payments.id`, `share_id`, `reported_by`, `amount_minor` — bigint / FKs / bigint | `90`, `70`, `2`, `1000` | Debtor reports an external transfer; server inserts an immutable report. A report alone changes no balance. | `ledger.report_payment` |
 | `payment_decisions.payment_id`, `recipient_id`, `kind` — PK/FK / FK / text | `90`, `1`, `CONFIRMED` | Recipient appends one final decision per report. The PK prevents two decisions for Payment 90. | `ledger.decide_payment`; migration `001_slice_one.sql` |
 | `payment_decisions.amount_minor`, `reason` — nullable bigint / text | `1000`, `NULL` | Confirmation must match the report. Rejection instead has no confirmed amount and requires a reason. | `ledger.decide_payment`; `http.Amount/Rejection` |
-| `share_balances.outstanding_minor`, `payment_pending` — View bigint / bool | `2000`, `false` after confirmation | Original amount minus confirmed receipts; pending flag comes from reports with no decision. They are query results, not mutable balance columns. | migration `001_slice_one.sql::share_balances` |
+| `share_balances.outstanding_minor`, `payment_pending` — View bigint / bool | `2000`, `false` after Payment 90; `1500` after Waiver 120 | Original amount minus confirmed cash and waivers; pending flag comes from undecided reports. Query results, not mutable balance columns. | migration `004_recipient_waivers.sql::share_balances` |
 | `Share.confirmed_minor`, `pending_minor`, `status`; `Payment.status` — derived API fields | `1000`, `0`, `PARTIALLY_SETTLED`; `CONFIRMED` | Detail code derives totals/status from the View and decisions. `payments` has no stored `status` column. | `ledger.expense_detail/share_status`; `frontend/src/api.ts::Share/Payment` |
 | `Expense.outstanding_minor`, `status` — derived API fields | `8000`, `OPEN` | Sum of all Share balances: Sam 2000 + Casey 3000 + Jordan 3000. One settled Share does not settle the Expense. | `ledger.list_expenses/expense_detail` |
 | `payment_url` — nullable API string | `https://pay.example.test/u/alex` | Configured mock link returned only to the debtor with positive balance and no pending report. Browser opens it; no provider verification occurs. | `roomsync/config.py::PaymentLinks`; `ledger.expense_detail` |
+| `Share.waived_minor`, `waivers` — bigint / array | `500`, history ID `120` | View independently sums waiver lines; a separate authorized batch read attaches history. Cash comes from confirmed decisions, never original minus remaining. | `adjustments.attach_history`; `ledger.expense_detail`; migration 004 |
+| `financial_adjustments.id/expense_id/kind/authorized_by/reason` — bigint / FK / text / FK / text | `120`, `50`, `WAIVER`, Alex `1`, `Recipient waives this charge.` | Recipient inserts the immutable operation; history displays author, reason and timestamp. It is not a Payment. | `roomsync/adjustments.py::waive`; migration 004 |
+| `share_adjustments.adjustment_id/share_id/expense_id/delta_minor` — FKs / bigint | `(120,70,50,-500)` | Immutable line decreases effective debt. Composite FKs keep adjustment and Share in the same Expense; View aggregates separately from payments. | `adjustments.waive`; migration 004 |
+| `WaiverDraft.key/amount/reason/attempted` — strings / bool | `example-waiver-120`, `5.00`, reason, `true` while uncertain | Actor/Share-scoped sessionStorage retains the exact operation after lost response/reload, even at zero balance. Known success clears it. | `frontend/src/waiverDraft.ts::readWaiver/saveWaiver/submitWaiver` |
 
 ### Retry writes and append discussion
 
@@ -87,10 +92,10 @@ commands load `.env` into that environment. Do not paste local values into revie
 | `RequestKey`; `request_key` — validated header / DB text | `example-report-90` | Header `Idempotency-Key` enters the route; `(actor_id,request_key)` identifies one saved operation. No secret or authentication authority is carried by the key. | `http.RequestKey/idempotent`; `idempotency_records` |
 | `fingerprint` (local to `idempotent`), `idempotency_records.response` — SHA-256 text / JSONB | hash of `report:70` and validated `{amount_minor:1000}`; `{id:90,status:"REPORTED"}` | Server computes fingerprint, inserts key, performs operation and stores response together. Same request replays JSON; conflicting reuse is 409. HTTP status comes from the route declaration. | `roomsync/http.py::idempotent` |
 | `audit_events.actor_id`, `expense_id`, `payment_id`, `kind`, `details` — FKs / nullable FK / text / JSONB | actor `1`, expense `50`, payment `90`, `PAYMENT_CONFIRMED`, `{amount_minor:1000}` | Domain operation appends actor/action/facts in the same transaction. Dispute events place dispute/response IDs in `details`; these JSON references are not foreign keys. | `ledger.audit`; `disputes.create_dispute/add_response` |
-| `disputes.id`, `share_id`, `opened_by` — bigint / UNIQUE FK / member FK | `100`, `70`, `2` | Debtor opens one immutable thread per Share; detail assembly and response authorization use its ID. | `roomsync/disputes.py::authorize_creation/create_dispute` |
+| `disputes.id`, `share_id`, `opened_by` — bigint / FK / member FK | `100`, `70`, `2` | Debtor opens an immutable thread; one Open per Share, with closed history retained. Detail assembly and response authorization use its stable ID. | `roomsync/disputes.py::authorize_creation/create_dispute` |
 | `claimed_minor`, `outstanding_at_open_minor`, `reason` — bigint / bigint / text | `500`, `2000`, `Please explain the delivery fee.` | Save original claim and locked balance snapshot. Later receipts never overwrite either amount or original text. | `disputes.create_dispute`; migration `003_share_disputes.sql` |
 | `dispute_responses.id`, `dispute_id`, `author_id`, `body` — bigint / FKs / text | `110`, `100`, `1`, `The fee is on the receipt.` | An authorized party appends text; batch query attaches it to Dispute 100. Response 111 is a separate explanation, not a replacement. | `disputes.authorize_response/add_response/attach_threads` |
-| `Share.dispute`; `Dispute.status`, `responses` — nullable object / literal / array | thread `100`, `OPEN`, IDs `[110,111]` | `attach_threads` assembles these API objects. `OPEN` is supplied by code in 3A, not a stored lifecycle column. | `disputes.attach_threads`; `frontend/src/api.ts::Dispute` |
+| `Share.disputes`, `dispute`; `Dispute.status`, `responses` — array / nullable alias / enum / array | thread `100`, `OPEN`, IDs `[110,111]` | `attach_threads` assembles all history; `dispute` aliases the latest thread. Status derives from a terminal event, otherwise OPEN; responses remain separate immutable facts. | `disputes.attach_threads`; `frontend/src/api.ts::Dispute` |
 
 ### Locate and refresh the current bill
 
@@ -114,25 +119,30 @@ expenses 1 -- * expense_allocations * -- 1 members
 expenses 1 -- * payable_shares                debtor_id, recipient_id -> members
 payable_shares 1 -- * payments                reported_by -> members
 payments 1 -- 0..1 payment_decisions           recipient_id -> members
-payable_shares 1 -- 0..1 disputes              opened_by -> members
+payable_shares 1 -- * disputes                 opened_by -> members; previous_dispute_id -> earlier same-Share dispute
+payable_shares 1 -- 0..1 open_disputes         protected current-Open constraint index
+disputes 1 -- 0..1 dispute_lifecycle_events    actor_id -> members; immutable terminal event
 disputes 1 -- * dispute_responses             author_id -> members
 expenses 1 -- * audit_events                  actor_id -> members; payment_id optional
+expenses 1 -- * financial_adjustments         authorized_by -> members
+financial_adjustments 1 -- * share_adjustments * -- 1 payable_shares
 members 1 -- * idempotency_records            PK: (actor_id, request_key)
 ```
 
-`share_balances` is a View over Shares, Payments and Decisions.
+`share_balances` independently aggregates Payments/Decisions and adjustment lines
+before joining them to Shares; it never joins their raw histories together.
 `expense_viewers` is a View over expenses plus active group membership, or
 original allocations for legacy expenses. It grants reads, not payment roles.
 `schema_migrations` is maintained by `db.migrate`, which applies SQL files 001,
-002 and 003 once under an advisory transaction lock. Setup invokes migration;
+002, 003, 004 and 005 once under an advisory transaction lock. Setup invokes migration;
 starting Uvicorn does not automatically migrate.
 
-## C. Four end-to-end workflows
+## C. End-to-end workflows
 
 The HTTP snippets use the fictional IDs above. All modifying API requests need
 the configured `Origin`; authenticated requests carry the browser's cookie.
 The `Idempotency-Key` is required for group creation, expenses, payments,
-disputes and responses; login, logout, invitations and acceptance do not require
+waivers, disputes and responses; login, logout, invitations and acceptance do not require
 it. `<omitted>` below is explanatory text, never a usable credential or token.
 All payload models inherit `Payload` (`extra="forbid"`).
 
@@ -291,6 +301,106 @@ Do not join raw response rows into the payment SUM: Payment 90 joined to Respons
 balance View counts it once. `SUM(DISTINCT amount)` would incorrectly collapse
 two genuine same-amount receipts, so it is not a substitute for separate reads.
 
+### 5. Recipient waiver continuation
+
+After the two responses, Alex voluntarily waives 500 of Sam's 2000 remaining.
+`WaiverForm.send` -> `Ledger.saveWaiver` -> `waiverDraft.submitWaiver` retains
+actor/Share draft and key -> `http.waive_share` validates `NewWaiver` and Session/
+Origin -> `adjustments.authorize_waiver` checks expense access and recipient ID 1
+-> `idempotent` -> `adjustments.waive` takes the same Share lock and reads latest
+balance -> insert Adjustment 120 and its negative line -> audit -> save result ->
+commit -> `openLedger` reads the new financial totals and independent histories.
+
+```http
+POST /api/shares/70/waivers
+Origin: http://127.0.0.1:8000
+Content-Type: application/json
+Idempotency-Key: example-waiver-120
+Cookie: roomsync_session=<omitted; Alex's session>
+
+{"amount_minor":500,"reason":"Recipient waives this charge."}
+
+HTTP/1.1 201 Created
+{"id":120,"kind":"WAIVER","share_id":70,"amount_minor":500,"outstanding_minor":1500}
+```
+
+`share_balances` still returns 1000 confirmed cash, adds 500 waived, and returns
+1500 remaining. Expense 50 now has 7500 outstanding; original allocations remain
+unchanged. `adjustments.attach_history` adds one batch read after authorized
+`ledger.expense_detail`; `disputes.attach_threads` still appends the same original
+claim and both responses. The dispute stays OPEN. No Payment/Decision is inserted.
+Only recipient can submit; all existing expense viewers can read the reason.
+
+A lost POST response keeps the exact key and frozen draft for retry, even after
+reload reads zero balance. New state checks run only for a new key. A successful
+POST followed by a failed detail read shows recorded success and clears the
+acknowledged draft; it does not invite another waiver. See `Ledger.saveWaiver`.
+
+### 6. Resolve, withdraw and preserve historical threads
+
+Continue the same example: Expense 50, Sam's Share 70, Dispute 100, Responses
+110/111, cash 1000 and Waiver 120 of 500 leave 1500 remaining. Sam (debtor 2),
+not Alex (recipient 1), may resolve Dispute 100 at this positive balance.
+
+`DisputePanel.TerminalActions` previews cash/waiver/remaining in a confirmation
+dialog -> `Ledger.closeDispute` -> `disputeLifecycle.submitClosure` preserves
+actor/thread/action/revision/key -> `http.resolve_dispute` validates
+`DisputeResolution` -> `viewer` / `disputes.authorize_closure` require expense
+access and debtor 2 -> `idempotent` -> `disputes.close_dispute` obtains Share 70
+lock, checks Open and compares the displayed outcome revision -> inserts event
+130 `{dispute_id:100, actor_id:2, kind:RESOLVED, outcome:{...}}` -> database trigger
+removes its Open-index entry -> audit and cached response -> transaction commit.
+
+```http
+POST /api/disputes/100/resolve
+Origin: http://127.0.0.1:8000
+Idempotency-Key: example-resolve-100
+Cookie: roomsync_session=<opaque-token>
+Content-Type: application/json
+
+{"outcome_revision":"<Share.active_dispute_revision from the latest detail>"}
+```
+
+The server response is `{id:100,status:RESOLVED,event_id:130}`. The revision is a
+64-character lowercase SHA-256 string over original obligation, current cash,
+waiver/remaining, latest response/waiver IDs and ordered payment IDs/statuses.
+It is not an authorization token or a disputed-coverage calculation. A reply or
+financial change since review causes 409; a fresh review gets a new revision.
+
+Sam can then open Dispute 140 against up to 1500, with
+`previous_dispute_id:100`, and withdraw it via `POST /api/disputes/140/withdraw`
+with `{}` and a fresh key. Event 150 records WITHDRAWN. Neither terminal event
+changes Share 70's 1000 cash / 500 waiver / 1500 remaining. Other Expense 50
+Shares stay unchanged. Later receipts 1300/200 may settle Share 70, but neither
+rewrite terminal outcomes nor remove either historical thread.
+
+| Identifier / relationship | Read or write responsibility |
+| --- | --- |
+| `disputes.previous_dispute_id` | Latest prior closed thread; composite FK keeps it on the same Share. Original IDs and openings remain immutable. |
+| `dispute_lifecycle_events.dispute_id` UNIQUE | One immutable terminal event per thread; kind is authoritative RESOLVED/WITHDRAWN state, absence means OPEN. Actor/time/outcome remain recorded. |
+| `open_disputes.share_id` PK, `dispute_id` UNIQUE | Trigger-maintained constraint index guards at most one Open thread, not historical truth. Direct mutation is blocked. |
+| `Share.disputes`, `active_dispute_id`, `active_dispute_revision` | Ordered history, optional Open ID and volatile outcome revision; old `Share.dispute` aliases the latest thread. |
+| `Dispute.lifecycle_event` | Optional actor, time, kind and closing snapshot; original claim and current balance stay separate. |
+
+After `ledger.expense_detail` calculates balance and `adjustments.attach_history`
+reads waivers, `disputes.attach_threads` batch-reads all threads with a zero/one
+terminal-event join, then all responses. It maps by Share/Dispute ID, computes
+the active revision on Share, and never adds discussion rows to a payment SUM.
+One 1000 receipt joined directly to two replies would wrongly sum to 2000; the
+separate reads keep cash 1000, including across multiple historical threads.
+
+New responses and closing actions lock the same Share row. Close first rejects
+new replies; reply first invalidates a stale Resolve, or may precede Withdraw.
+Exact-key replay occurs after authorization but before Open/state checks, so a
+saved close/reply can be recovered after closure. A fresh key cannot write to a
+closed thread. `disputeLifecycle` preserves uncertain closing requests through
+reload, while acknowledged success clears the draft before any detail refresh.
+Neither error recovery nor background refresh changes the selected expense URL.
+
+When proposals are introduced, terminal actions must cancel unexecuted proposals
+in this same transaction while preserving all history. No proposal storage or
+API exists in this delivery. Executed waivers remain unchanged by closing.
+
 ## D. Key lifecycles
 
 - **Session cookie:** random token at login -> hashed Session row -> browser sends
@@ -300,7 +410,7 @@ two genuine same-amount receipts, so it is not a substitute for separate reads.
 - **Operation key and fingerprint:** generate key -> preserve while uncertain ->
   HTTP header -> `RequestKey` -> `idempotent` -> `(actor_id,request_key)` plus server
   fingerprint/response. Authorization runs before replay; only a new operation
-  checks current business state. Success clears payment/statement drafts; a later
+  checks current business state. Success clears payment/statement/waiver drafts; a later
   intentional operation uses a fresh key. The expense form clears its key after
   the refreshed result is visible. There is no key-expiry cleanup implemented.
 - **Three meanings of fingerprint:** `Ledger.addExpense` hashes path/body for its
@@ -310,7 +420,7 @@ two genuine same-amount receipts, so it is not a substitute for separate reads.
   a client fingerprint nor a client-supplied actor.
 - **Resource IDs:** PostgreSQL generates independent IDs, which may have gaps
   after rollback. Expense 50 owns Share 70; Share 70 owns Payment 90 and Dispute
-  100; Dispute 100 owns Responses 110/111. A URL, name or numeric ID is not access
+  100; Dispute 100 owns Responses 110/111 and may have one terminal event. A successor owns a different ID and links its predecessor. A URL, name or numeric ID is not access
   permission. `expense_viewers` plus explicit role checks decide access.
 - **Selected versus URL:** `selected` disappears on document reload;
   `?expense=50` survives. `requestedExpense` is captured once initially;
@@ -322,16 +432,19 @@ two genuine same-amount receipts, so it is not a substitute for separate reads.
   REJECTED preserves the original report/reason and permits a corrected report.
   A click, browser return or return-dialog display creates no report or receipt.
   `PaymentReturn.confirmReport` creates a report only after the explicit button.
-- **Balance versus claim:** after Payment 90, Sam owes 2000 but originally claimed
-  500. A later 1800 receipt (Payment 91) leaves 200; a final 200 receipt (Payment
-  92) leaves zero. Dispute 100 still records 500 and remains OPEN; Sam can still
-  respond. Casey/Jordan keep Expense 50 OPEN at 6000. No current dispute coverage,
-  voting, adjustment or closure is computed in 3A.
+- **Cash, waiver, balance and claim:** after Payment 90, Sam owes 2000 and
+  originally claimed 500. Waiver 120 reduces remaining to 1500 without changing
+  1000 cash. A later 1300 receipt (Payment 91) leaves 200; a final 200 receipt
+  (Payment 92) leaves zero: 2500 cash + 500 waived = original 3000. Dispute 100
+  still records 500. Without explicit closure it stays Open and accepts authorized
+  replies; following workflow 6, Disputes 100/140 stay Resolved/Withdrawn and
+  read-only instead. Casey/Jordan keep Expense 50 OPEN at 6000. No current dispute
+  coverage or voting is computed. Closure is independent of financial settlement.
 
 All financial/discussion writes use one `db.connect` transaction for the fact,
 audit and idempotency result. Exceptions roll all three back. Share row locks
-serialize competing balance-sensitive writes; the decision PK and unique
-`disputes.share_id` protect different invariants. Append-only triggers reject
+serialize competing balance-sensitive writes; the decision PK and `open_disputes.share_id` primary key protect different
+invariants: one receipt decision per Payment versus one Open thread per Share. Append-only triggers reject
 UPDATE/DELETE/TRUNCATE on financial and discussion facts. A new dispute competing
 with a receipt validates against the balance after obtaining the Share lock.
 An invisible resource is 404, an authenticated wrong role 403, no Session 401,
@@ -348,9 +461,14 @@ invalid payload 422, and a state/key conflict 409.
 | `selected`, `requestedExpense`, `?expense=` | `Ledger.openLedger` -> scope check -> replaceState -> initial Effect/refresh |
 | `debtor_id`, `recipient_id` | Share row -> `authorize_share/authorize_payment` or dispute authorization helpers |
 | `outstanding_minor`, `confirmed_minor` | `share_balances` -> `ledger.expense_detail/share_status` -> `ShareView` |
+| `waived_minor`, `delta_minor`, `waivers` | migration 004 -> `adjustments.waive/attach_history` -> View / `ShareView`; never infer cash from remaining |
+| `WaiverDraft`, `saveWaiver` | `WaiverForm` -> sessionStorage -> `waive_share` -> recipient check -> idempotent Share-locked operation |
 | `key`, `requestKey`, `RequestKey` | draft/sessionStorage -> `submit` header -> `http.idempotent` -> `idempotency_records` |
 | `claimed_minor`, `outstanding_at_open_minor` | `disputes.create_dispute` -> immutable `disputes` row -> `DisputePanel` |
-| `shares_by_id`, `threads_by_id` | `disputes.attach_threads` -> two separate batch reads -> Share.dispute.responses |
+| `previous_dispute_id`, `open_disputes` | migration 005 -> latest predecessor / trigger-maintained one-Open constraint -> `disputes.create_dispute` |
+| `outcome_revision`, `lifecycle_event` | `attach_threads` builds review revision -> `authorize_closure/idempotent/close_dispute` -> immutable terminal event and audit |
+| `ClosureDraft`, `closeDispute` | `TerminalActions` confirmation -> `disputeLifecycle` actor/thread recovery -> POST -> fresh authorized detail |
+| `shares_by_id`, `threads_by_id` | `disputes.attach_threads` -> two separate batch reads -> Share.disputes[].responses; latest-thread compatibility alias |
 | `audit`, `details` | `ledger.audit` -> `audit_events`; discussion IDs live in JSON details |
 | `migrate`, `schema_migrations` | `roomsync.setup.main` -> `db.migrate` -> SQL files; never assume Uvicorn ran setup |
 
@@ -360,4 +478,7 @@ For executable evidence, start with
 `test_statement_audit_and_idempotency_roll_back_together`, then the browser tests
 in `frontend/tests/slice-three-a.spec.ts` (including last receipt -> reload ->
 continued responses). See TEST_PLAN for the full acceptance matrix and README
-for isolated test commands. This guide adds no Slice 3B implementation.
+for isolated test commands. Waiver regressions live in `tests/test_recipient_waivers.py`
+and `frontend/tests/recipient-waivers.spec.ts`. Lifecycle regressions live in `tests/test_dispute_lifecycle.py` and
+`frontend/tests/dispute-lifecycle.spec.ts`. Voting, redistribution, reminders and
+exit are not implemented. The roadmap remains five product slices.

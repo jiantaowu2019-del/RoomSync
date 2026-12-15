@@ -149,7 +149,6 @@ def expense_detail(cur, expense_id, actor_id, links):
             WHERE p.share_id = %s ORDER BY p.id DESC
         """, (share["id"],))
         share["payments"] = cur.fetchall()
-        share["confirmed_minor"] = share["amount_minor"] - share["outstanding_minor"]
         share["pending_minor"] = sum(p["amount_minor"] for p in share["payments"] if p["status"] == "REPORTED")
     expense["shares"] = shares
     expense["outstanding_minor"] = sum(share["outstanding_minor"] for share in shares)

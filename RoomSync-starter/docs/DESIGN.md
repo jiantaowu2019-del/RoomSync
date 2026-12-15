@@ -1,9 +1,13 @@
-# RoomSync — Slice 1 baseline, Slice 2A/2B and Slice 3A
+# RoomSync — Design through delivered Slice 3 features
 
 Approved scope recorded in the owner’s Design Review. The PRD remains the product baseline.
 
 The Slice 1 sections preserve the original baseline; the Slice 2B section below
 supersedes its full-balance-only report restriction for all unsettled shares.
+The recipient waiver section supersedes the receipt-only balance formula with
+separate cash and waiver aggregates. The dispute lifecycle section supersedes
+the original lifetime-one-thread and always-Open restrictions. Earlier A/B labels
+describe historical baselines within the five-product-slice roadmap.
 Later slice sections describe the current additions. For a workflow-oriented
 guide to actual identifiers and call chains, see [CODE_REVIEW_MAP](CODE_REVIEW_MAP.md).
 
@@ -216,6 +220,10 @@ again.
 
 ## Slice 3A: share disputes and responses
 
+This section records the original discussion baseline. The current lifecycle
+section below supersedes its lifetime uniqueness, always-Open status and absent
+closure API; its financial aggregation and access rules continue to apply.
+
 Migration 003 adds `disputes` and `dispute_responses`, preserving all earlier
 financial facts and views. A unique share ID allows one thread per Payable Share.
 The immutable opening records author, positive claimed cents, reason, timestamp
@@ -294,9 +302,203 @@ adjustment needs a separate, audited financial record and future balance-view
 design. Individual dissent must remain separate from a group decision. Reminder
 pause granularity and consent remain Slice 4 work.
 
+## Slice 3: financial adjustment foundation and recipient waiver
+
+This financial foundation adds only waiver, not dispute closure, historical successor
+threads, proposal/voting tables, reminders, refund or reversal. The three later
+product boundaries approved on 2026-12-14 remain in PRD for their own deliveries.
+Explicit closure and historical successor threads are implemented separately in
+the lifecycle section below; they do not alter this financial foundation.
+
+Migration `004_recipient_waivers.sql` appends:
+
+- `financial_adjustments`: immutable ID, Expense, kind `WAIVER`, authorized
+  recipient, reason and timestamp.
+- `share_adjustments`: immutable per-share negative `delta_minor` lines. The
+  composite primary key is `(adjustment_id, share_id)`. Composite foreign keys
+  require the line's Expense to match both parent adjustment and original Share.
+- Append-only triggers reject UPDATE/DELETE/TRUNCATE. Original allocations,
+  Share principal, reports, decisions, disputes and audits are never rewritten.
+
+The command inserts one WAIVER parent and one line. The structure keeps an
+operation/line distinction without prematurely enabling redistribution: both
+the kind and negative-delta checks accept only this delivery's waiver behavior.
+A later additive migration can extend these constraints without rewriting facts.
+
+### Financial reads and state
+
+`share_balances` preserves its original columns and appends `confirmed_minor`
+and `waived_minor`. It first aggregates receipts by Share and adjustment lines
+by Share independently, then joins the aggregates:
+
+`remaining = original share - confirmed cash - waiver`.
+
+`ledger.expense_detail` reads confirmed cash directly from the View, never by
+subtracting remaining from original. `adjustments.attach_history` adds one
+batch read of authorized waiver history; `disputes.attach_threads` still uses
+its independent discussion batches. A raw join of these histories would multiply
+receipts. No SUM(DISTINCT amount) workaround is used.
+
+Zero remaining still means Settled. Positive remaining after cash or waiver
+reduction is Partially settled; this describes financial settlement progress,
+not verified cash. Pending reports remain separately visible. Financial
+settlement and any waiver leave the original dispute OPEN and writable under
+the existing roles until explicitly closed. Waiver never triggers lifecycle
+changes. The later lifecycle section replaces the lifetime-one-thread constraint.
+
+### Command, authorization and transaction
+
+`POST /api/shares/{id}/waivers` requires Session, canonical Origin and
+Idempotency-Key. JSON is `{ "amount_minor": 500, "reason": "Recipient waiver" }`.
+Amount uses the existing strict positive integer-cent limit; reason is trimmed,
+1-500 characters and rejects NUL/extra fields.
+
+`http.waive_share` -> `adjustments.authorize_waiver` -> `http.idempotent` ->
+`adjustments.waive` -> `ledger.locked_balance` -> parent/line inserts ->
+`ledger.audit(SHARE_WAIVED)` -> saved response -> `db.connect` commit.
+
+Expense access and recipient identity are checked before replay. A new operation
+locks the same Share row as payment reports/decisions, then reads latest balance.
+A settled share is 409; an excessive amount is 422. Identical retry returns the
+original 201 result even after settlement; changed key reuse is 409. Group creator,
+debtor and observer privileges never substitute for recipient authority.
+
+Response contains adjustment ID, kind, Share ID, waived amount and the operation's
+remaining balance. UI reads the latest detail afterward; it does not optimistically
+subtract the result. Adjustment, line, audit and idempotency result commit or roll
+back together. No group-wide coordinator or proposal lifecycle is added before
+there are multishare proposals to coordinate.
+
+An existing pending report is not automatically edited or rejected by a waiver.
+If its amount exceeds the reduced balance, existing confirmation rules reject it;
+recipient can explicitly Reject with a reason. Already transferred money must not
+be sent again. Refund/reversal is not inferred from this condition.
+
+### Frontend and recovery
+
+`WaiverForm` is available only to the recipient; amount starts blank, reason is
+required, and the button explicitly previews the waived amount/new balance and
+unchanged cash. Warn that waiver is not receipt or closure, cannot be reversed in
+this version, and its reason follows group/legacy visibility. All authorized
+viewers see waiver amount, author, reason, time and history.
+
+`waiverDraft` scopes tab storage to actor/Share. An uncertain POST retains its
+exact amount, reason and key through reload, including a zero balance after the
+saved operation. The retry form remains accessible until recovery. Known success
+clears the draft and a later intentional action uses a fresh key. If only the
+post-success detail read fails, show that the waiver was recorded and ask for a
+refresh; never offer an automatic repeat as a new concession. Existing selection,
+draft preservation, focus/12-second refresh and Slice 2B payment return remain.
+
+### Walkthrough and local migration boundary
+
+Sam pays $100 / four, Alex originally owes $25 and has $18 confirmed. A $5
+dispute at $7 remaining stays OPEN after Sam waives $5. The View returns cash
+1800, waiver 500, remaining 200; Casey/Jordan each remain 2500 and the Expense
+stays OPEN at 5200. No Payment or Decision is created by the waiver.
+
+Development data is not migrated by the agent during this delivery. The owner
+stops the web process, rebuilds the frontend and runs the existing setup command
+with existing configuration to apply the additive migration before restarting.
+Migration tests use isolated schemas of a dedicated temporary database.
+
+## Slice 3: dispute lifecycle and historical threads
+
+### Storage and migration
+
+Migration `005_dispute_lifecycle.sql` leaves migrations 001-004 intact. It drops
+only the lifetime `disputes.share_id` uniqueness constraint, adds nullable
+`previous_dispute_id`, and uses a composite FK to keep predecessors on the same
+Share. Existing IDs, claims, replies, allocations, payments, adjustments and
+audit history are preserved. Old threads remain Open, without invented events.
+
+`dispute_lifecycle_events` appends one terminal event per thread: `RESOLVED` or
+`WITHDRAWN`, debtor actor, timestamp and recorded outcome. UPDATE/DELETE/TRUNCATE
+are blocked. Authoritative status is the event kind, or OPEN when no event exists;
+the original opening is never updated. Closed threads cannot reopen.
+
+`open_disputes` is a constraint index with a Share primary key and unique thread
+ID. Database history triggers add an index entry on opening and remove it on
+closure; direct index mutation is blocked. This enforces at most one Open thread
+without treating a mutable coordination row as historical truth. A new opening
+links the most recent closed predecessor and must fit a positive latest balance.
+
+### API, authorization and transactions
+
+| Route | Request / behavior |
+| --- | --- |
+| POST /api/disputes/{id}/resolve | `{ "outcome_revision": "<64 lowercase hex characters>" }`; debtor accepts the current recorded outcome, even at a positive balance. |
+| POST /api/disputes/{id}/withdraw | `{}`; debtor withdraws an Open thread without changing any financial amount. |
+| GET /api/expenses/{id} | Each Share includes ordered `disputes`, `active_dispute_id`, `active_dispute_revision`; old `dispute` is a compatibility alias to the latest thread. |
+
+Both writes require Session, canonical Origin and Idempotency-Key. Expense access
+and debtor identity are checked before replay. Only a new operation checks Open
+state after obtaining the same Share row lock used by payments/waivers. Responses
+now obtain that lock and require Open too. Other group members can read; recipient
+can respond to Open threads but cannot close them. Private legacy access stays
+restricted to the original two participants. Financial settlement alone does not
+close a thread or disable its authorized responses.
+
+`http.resolve_dispute/withdraw_dispute` -> `disputes.authorize_closure` ->
+`http.idempotent` -> `disputes.close_dispute` -> `ledger.locked_balance` ->
+Open/revision checks -> terminal event/index trigger -> `ledger.audit` -> saved
+idempotency result -> `db.connect` commit. Failure rolls everything back. Lifecycle
+does not insert payments, adjustments or financial decisions.
+
+Resolve compares a revision of the displayed outcome with the locked latest
+outcome: original obligation, cash, waiver, remaining, latest response/waiver IDs
+and ordered payment IDs/statuses. A changed outcome returns 409 for fresh review.
+The revision lives on Share, separate from immutable original claim fields.
+Withdraw records the latest outcome but does not require accepting its terms.
+Exact-key retries replay success after closure; a fresh close/reply is rejected.
+
+Reply first versus Resolve with an older revision: reply succeeds, Resolve
+conflicts. Resolve first: new reply conflicts. Withdraw may follow a committed
+reply and captures it, or precede it and reject the later reply. Concurrent new
+openings use both the Share lock and the database Open-index uniqueness guard.
+
+### Read assembly and UI recovery
+
+`http.get_expense` retains REPEATABLE READ READ ONLY. `ledger.expense_detail`
+calculates financial values from `share_balances`; `adjustments.attach_history`
+batch-reads waivers. `disputes.attach_threads` then makes two batch reads: all
+threads with their optional one-to-one terminal events, then all responses. ID
+maps assemble history without joining discussion rows into any payment SUM.
+The original one-receipt/two-responses example still counts the receipt once,
+including when multiple historical threads are now present.
+
+`DisputePanel` shows original claim/reason/replies, current balance, closure
+actor/time and the outcome captured at closing. Only debtor sees Resolve/Withdraw;
+native confirmation dialogs explain read-only permanence and unchanged balances.
+Closed threads have no new response controls. A positive balance without an Open
+thread permits another linked claim. Zero balance forbids new claims, while an
+existing Open thread stays accessible and writable until explicitly closed.
+
+`disputeLifecycle` stores an uncertain operation's exact key/action/revision in
+actor/thread-scoped tab storage before POST. Reload can recover the saved result
+even when the thread is already closed; this retry is not a new write on a closed
+thread. Known success clears it before reading fresh detail. A subsequent read
+failure reports success and requests refresh, never resubmission. Existing
+expense URL selection, payment/statement drafts and 12-second refresh remain.
+
+Core example: Sam pays $100 / four; Alex owes $25, cash $18, claim $5. A $3 waiver
+leaves $4 and thread Open. Alex explicitly resolves at $4; cash and waiver remain
+$18/$3. Alex can open another linked claim up to $4, then withdraw it. All original
+claims, replies, waivers and both closing events remain visible. This does not
+claim voting or redistribution is implemented.
+
+### Future integration boundary
+
+When proposals exist, Resolve or Withdraw must atomically cancel associated
+unexecuted proposals and preserve all terms, votes and consents. Add that work to
+the same locked lifecycle transaction, coordinating any additional proposal locks
+then required. Already executed adjustments are unaffected. No speculative
+proposal tables, APIs, cancellation jobs or reminder strategy are added now.
+
 ## Deferred
 
 T10's full correction workflow, amendments, cancellation, confirmed payment
-reversal, dispute proposals and closure, voting, reminder policies,
+reversal, dispute proposals, voting, reminder policies,
 multi-expense balance aggregation, and additional split types remain outside
-Slice 3A.
+the delivered Slice 3 features. Proposals, voting and required consent remain
+future Slice 3 work; due dates/reminders and exit remain Slices 4 and 5.

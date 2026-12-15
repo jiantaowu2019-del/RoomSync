@@ -23,7 +23,12 @@ export type Payment = {
 };
 export type Dispute = {
   id: number;
-  status: "OPEN";
+  status: "OPEN" | "RESOLVED" | "WITHDRAWN";
+  previous_dispute_id: number | null;
+  lifecycle_event: {
+    id: number; actor: string; actor_id: number; kind: "RESOLVED" | "WITHDRAWN"; created_at: string;
+    outcome: { confirmed_minor: number; waived_minor: number; outstanding_minor: number };
+  } | null;
   claimed_minor: number;
   outstanding_at_open_minor: number;
   reason: string;
@@ -40,12 +45,17 @@ export type Share = {
   outstanding_minor: number;
   amount_minor: number;
   confirmed_minor: number;
+  waived_minor: number;
+  waivers: { id: number; amount_minor: number; authorized_by_name: string; reason: string; created_at: string }[];
   pending_minor: number;
   payment_pending: boolean;
   status: "UNPAID" | "PARTIALLY_SETTLED" | "PAYMENT_REPORTED" | "SETTLED";
   payment_url: string | null;
   payments: Payment[];
   dispute: Dispute | null;
+  disputes: Dispute[];
+  active_dispute_id: number | null;
+  active_dispute_revision: string | null;
 };
 export type Expense = ExpenseRow & {
   original_payer_id: number;

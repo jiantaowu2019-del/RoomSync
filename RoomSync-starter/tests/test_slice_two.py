@@ -273,7 +273,8 @@ def test_migrate_real_slice_one_schema_and_confirm_pending_record():
                     ledger.decide_payment(cur, payment, alex_id, amount_minor=total // 2)
             snapshot_queries = (
                 "SELECT id, original_payer_id, other_member_id, description, total_minor, currency, created_at FROM expenses ORDER BY id",
-                "SELECT * FROM share_balances ORDER BY id", "SELECT * FROM payments ORDER BY id",
+                "SELECT id, expense_id, debtor_id, recipient_id, amount_minor, outstanding_minor, payment_pending FROM share_balances ORDER BY id",
+                "SELECT * FROM payments ORDER BY id",
                 "SELECT * FROM payment_decisions ORDER BY payment_id", "SELECT * FROM audit_events ORDER BY id",
                 "SELECT * FROM idempotency_records ORDER BY actor_id, request_key",
             )

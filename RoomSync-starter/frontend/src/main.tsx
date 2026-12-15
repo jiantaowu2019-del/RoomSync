@@ -9,6 +9,9 @@ import { PaymentReturn } from "./PaymentReturn";
 import { reportPayment, type PaymentDraft } from "./paymentDraft";
 import { DisputePanel, type SaveStatement } from "./DisputePanel";
 import { submitStatement, type StatementDraft } from "./statementDraft";
+import { WaiverForm, type SaveWaiver } from "./WaiverForm";
+import { submitWaiver, type WaiverDraft } from "./waiverDraft";
+import { submitClosure, type ClosureDraft } from "./disputeLifecycle";
 import "./styles.css";
 
 const activity: Record<string, string> = {
@@ -16,8 +19,11 @@ const activity: Record<string, string> = {
   PAYMENT_REPORTED: "reported a payment",
   PAYMENT_CONFIRMED: "confirmed receipt",
   PAYMENT_REJECTED: "rejected the report",
+  SHARE_WAIVED: "recorded a waiver",
   DISPUTE_OPENED: "opened a dispute",
   DISPUTE_RESPONSE_ADDED: "responded to a dispute",
+  DISPUTE_RESOLVED: "accepted the recorded outcome and resolved a dispute",
+  DISPUTE_WITHDRAWN: "withdrew a dispute",
 };
 
 function errorMessage(error: unknown) {
@@ -219,6 +225,32 @@ function Ledger({ session, groupId, onLogout }: {
     });
   }
 
+  async function saveWaiver(shareId: number, draft: WaiverDraft) {
+    if (!selected) return false;
+    return run(async () => {
+      await submitWaiver(session.viewer.id, shareId, draft);
+      try {
+        await openLedger(selected.id);
+      } catch (error) {
+        // The POST succeeded. Do not turn a failed read into another waiver.
+        handleReadError(error);
+        setNotice("Waiver recorded. Unable to reload the ledger; refresh to see the latest balance. Do not submit it again.");
+      }
+    });
+  }
+
+  async function closeDispute(disputeId: number, draft: ClosureDraft) {
+    return run(async () => {
+      await submitClosure(session.viewer.id, disputeId, draft);
+      try {
+        await openLedger(selectedId);
+      } catch (error) {
+        handleReadError(error);
+        setNotice("Dispute action recorded. Refresh to see its latest state; do not submit it again.");
+      }
+    });
+  }
+
   return <>
     <a className="back-link" href="/">Back to groups</a>
     <div className="page-heading">
@@ -287,7 +319,7 @@ function Ledger({ session, groupId, onLogout }: {
           {selected.shares.map(share => <ShareView key={share.id} share={share}
             actorId={session.viewer.id} expense={selected} report={submitReport}
             payer={share.debtor_id === session.viewer.id} recipient={share.recipient_id === session.viewer.id}
-            groupVisible={selected.group_id !== null} busy={busy} update={updatePayment} saveStatement={saveStatement} />)}
+            groupVisible={selected.group_id !== null} busy={busy} update={updatePayment} saveStatement={saveStatement} saveWaiver={saveWaiver} closeDispute={closeDispute} />)}
           <div className="activity">
             <h3>Activity</h3>
             <ol>{selected.audit.map(event => <li key={event.id}>
@@ -303,20 +335,32 @@ function Ledger({ session, groupId, onLogout }: {
 
 type Mutate = (path: string, body: object) => Promise<void>;
 
-function ShareView({ share, payer, recipient, groupVisible, busy, update, actorId, expense, report, saveStatement }: {
+function ShareView({ share, payer, recipient, groupVisible, busy, update, actorId, expense, report, saveStatement, saveWaiver, closeDispute }: {
   share: Share; payer: boolean; recipient: boolean; groupVisible: boolean; busy: boolean; update: Mutate;
   actorId: number; expense: Expense; report: (shareId: number, draft: PaymentDraft) => Promise<boolean>;
   saveStatement: SaveStatement;
+  saveWaiver: SaveWaiver;
+  closeDispute: (disputeId: number, draft: ClosureDraft) => Promise<boolean>;
 }) {
-  const progress = share.outstanding_minor === 0 ? "SETTLED" : share.confirmed_minor > 0 ? "PARTIALLY_SETTLED" : "UNPAID";
+  const progress = share.outstanding_minor === 0 ? "SETTLED" : share.confirmed_minor + share.waived_minor > 0 ? "PARTIALLY_SETTLED" : "UNPAID";
   return <section className="share" aria-label={`${share.debtor}'s share`}>
     <div className="row"><h3>{share.debtor} → {share.recipient}</h3>{badge(progress)}</div>
     {share.payment_pending && badge("PAYMENT_REPORTED")}
-    <p>Original share: {money(share.amount_minor)} · Confirmed: {money(share.confirmed_minor)}</p>
+    <p>Original share: {money(share.amount_minor)} · Confirmed cash: {money(share.confirmed_minor)}</p>
+    <p>Waiver: {money(share.waived_minor)}</p>
     {share.payment_pending && <p>Awaiting confirmation: {money(share.pending_minor)}</p>}
     <p>Remaining: {money(share.outstanding_minor)}</p>
     {payer && <PaymentReportForm key={`${share.id}:${share.outstanding_minor}:${share.payment_pending}`}
       actorId={actorId} expense={expense} share={share} busy={busy} report={report} />}
+    {recipient && <WaiverForm actorId={actorId} share={share} groupVisible={groupVisible} busy={busy} save={saveWaiver} />}
+    {share.waivers.length > 0 && <section className="waiver-history" aria-label={`${share.debtor}'s waiver history`}>
+      <h4>Waiver history</h4>
+      <ol>{share.waivers.map(waiver => <li key={waiver.id}>
+        <strong>{waiver.authorized_by_name} waived {money(waiver.amount_minor)}</strong>
+        <time dateTime={waiver.created_at}>{new Date(waiver.created_at).toLocaleString()}</time>
+        <p className="statement-body">{waiver.reason}</p>
+      </li>)}</ol>
+    </section>}
     {share.payments.map(payment => <div className="payment" key={payment.id}>
       <div className="row"><strong>{money(payment.amount_minor)} report</strong>{badge(payment.status)}</div>
       <p>Reported <time dateTime={payment.created_at}>{new Date(payment.created_at).toLocaleString()}</time></p>
@@ -327,7 +371,7 @@ function ShareView({ share, payer, recipient, groupVisible, busy, update, actorI
         ? <Decide payment={payment} groupVisible={groupVisible} busy={busy} update={update} />
         : <p>Waiting for {share.recipient} to confirm receipt.</p>)}
     </div>)}
-    <DisputePanel actorId={actorId} share={share} groupVisible={groupVisible} busy={busy} save={saveStatement} />
+    <DisputePanel actorId={actorId} share={share} groupVisible={groupVisible} busy={busy} save={saveStatement} close={closeDispute} />
   </section>;
 }
 

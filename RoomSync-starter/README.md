@@ -1,10 +1,13 @@
-# RoomSync — Through Slice 3A
+# RoomSync — Delivered Slice 3 features
 
 RoomSync splits a group expense in USD and tracks each member's outstanding
 share from payment report through receipt confirmation. Alex, Sam, Casey, and
 Jordan are the demo accounts. Slice 3A adds per-share disputes and append-only
-responses, independent of financial settlement. Proposals, voting, adjustments,
-closure and reminder policies remain future work.
+responses, independent of financial settlement. Slice 3 also adds recipient-only
+waivers with separate confirmed cash, waiver and remaining totals, debtor-only
+Resolve/Withdraw and linked historical dispute threads. Redistribution, voting,
+reminders and exit remain future work within the five-slice roadmap. See the
+[waiver walkthrough](docs/TEST_PLAN.md#owner-manual-walkthrough) for acceptance.
 
 ## Run locally on Windows
 
@@ -193,6 +196,32 @@ respond. Historical two-person threads remain private to their original parties.
 - One $10 receipt joined directly to two responses appears twice; SUM then
   incorrectly counts $20 received. Separate aggregation and batch assembly keep
   $10 received, $20 remaining and both responses. See DESIGN for the full walk.
+
+## Manual acceptance: dispute lifecycle and history
+
+After stopping the web server, build the frontend and run setup with the existing
+configuration as above; migration 005 preserves all prior records. Uvicorn does
+not apply migrations automatically. Do not recreate an existing database/volume.
+
+In separate Alex and Sam sessions, use a four-person group. Sam posts $100,
+Alex reports $18 and Sam confirms. Alex opens a $5 dispute; Sam adds two replies
+and waives $3. Alex shows Original $25, Confirmed cash $18, Waiver $3, Remaining
+$4, and the dispute stays Open. Casey/Jordan each still owe $25.
+
+Alex selects Resolve and explicitly accepts the recorded $4 outcome. Try Cancel
+first: nothing is saved. On confirmation, the thread becomes Resolved/read-only;
+no financial amount changes. Reload and verify all replies, closing actor/time
+and original $5 claim remain visible. If another session changes the reviewed
+outcome, refresh and review again before resolving.
+
+Alex opens a new claim up to $4, linked to the first thread, then confirms
+Withdraw. Both closed histories and the waiver remain visible; neither closed
+thread can reopen or accept new responses. Sam and observers cannot close Alex's
+thread. Zero balance forbids new claims, but does not close an existing Open
+thread or stop its authorized responses until Alex explicitly closes it.
+
+See [lifecycle acceptance and code walkthrough](docs/TEST_PLAN.md#lifecycle-owner-walkthrough)
+for the full path. The existing expense URL, drafts and 12-second refresh remain.
 
 ## Run automated tests
 
