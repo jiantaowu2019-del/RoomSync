@@ -177,3 +177,18 @@ All examples are fictional; no local credentials are recorded.
 Documentation index: [PRD](PRD.md), [DESIGN](DESIGN.md),
 [TEST_PLAN](TEST_PLAN.md), [CODE_REVIEW_MAP](CODE_REVIEW_MAP.md),
 [DEMO_WALKTHROUGH](DEMO_WALKTHROUGH.md).
+
+## Local delivery commits
+
+| Scope | Checkpoint |
+| --- | --- |
+| Slice 1 baseline | b21b7c5 |
+| Slice 2 baseline / integrated navigation and draft fixes | 19fe6bd, c218b79 / 01ed64c |
+| Slice 3 discussion / waiver-lifecycle / proposals | da9d7ce, 43c0c44 / 17665ee / 01ed64c |
+| Slice 4 dates, extensions and durable reminders | 01ed64c |
+| Slice 5 exit, history, invitation identity and export | 01ed64c |
+
+The integrated source checkpoint is 01ed64c4501508b30a3d3a33ac021f12c799496b
+on codex/complete-mvp. A following documentation-only checkpoint records this
+identifier and verification history. These are local commits; no push or
+deployment was performed.
