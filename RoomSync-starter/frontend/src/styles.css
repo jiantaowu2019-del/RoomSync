@@ -85,6 +85,14 @@ legend { font-weight: 600; }
 .dispute-responses { padding-left: 20px; }
 .dispute-response { margin-block: 12px; }
 .dispute-thread { border-top: 1px solid var(--line); margin-top: 12px; padding-top: 10px; }
+.proposal-panel, .due-panel { border-top: 1px solid var(--line); margin-top: 18px; padding-top: 12px; }
+.proposal { border: 1px solid var(--line); padding: 14px; margin-top: 14px; border-radius: 10px; overflow-wrap: anywhere; }
+.action-form { margin-block: 12px; }
+.action-form fieldset { border: 0; margin: 0; padding: 0; min-width: 0; }
+.action-form fieldset > div { margin-block: 10px; }
+.action-form select { width: 100%; padding: 9px; color: var(--ink); background: var(--paper); border: 1px solid var(--line); border-radius: 8px; }
+.action-form input[type=checkbox] { width: auto; margin-left: 10px; }
+.inbox-link { margin-left: auto; color: inherit; font-size: .9rem; }
 dialog { max-width: min(540px, calc(100% - 32px)); border: 1px solid var(--line); border-radius: 16px; padding: 24px; color: var(--ink); background: var(--paper); }
 dialog::backdrop { background: #17392e88; }
 dialog h2 { margin-bottom: 10px; }

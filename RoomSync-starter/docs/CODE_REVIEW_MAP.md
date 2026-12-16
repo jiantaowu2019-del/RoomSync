@@ -1,4 +1,4 @@
-# RoomSync code review map — delivered Slice 3 features
+# RoomSync code review map — integrated five-slice local MVP
 
 Use this as a reading guide to the code, not a new source of product rules.
 [PRD](PRD.md) defines approved behavior, [DESIGN](DESIGN.md) describes the
@@ -75,7 +75,7 @@ commands load `.env` into that environment. Do not paste local values into revie
 | `payments.id`, `share_id`, `reported_by`, `amount_minor` — bigint / FKs / bigint | `90`, `70`, `2`, `1000` | Debtor reports an external transfer; server inserts an immutable report. A report alone changes no balance. | `ledger.report_payment` |
 | `payment_decisions.payment_id`, `recipient_id`, `kind` — PK/FK / FK / text | `90`, `1`, `CONFIRMED` | Recipient appends one final decision per report. The PK prevents two decisions for Payment 90. | `ledger.decide_payment`; migration `001_slice_one.sql` |
 | `payment_decisions.amount_minor`, `reason` — nullable bigint / text | `1000`, `NULL` | Confirmation must match the report. Rejection instead has no confirmed amount and requires a reason. | `ledger.decide_payment`; `http.Amount/Rejection` |
-| `share_balances.outstanding_minor`, `payment_pending` — View bigint / bool | `2000`, `false` after Payment 90; `1500` after Waiver 120 | Original amount minus confirmed cash and waivers; pending flag comes from undecided reports. Query results, not mutable balance columns. | migration `004_recipient_waivers.sql::share_balances` |
+| `share_balances.outstanding_minor`, `payment_pending` — View bigint / bool | `2000`, `false` after Payment 90; `1500` after Waiver 120 | Original + net redistribution - confirmed cash - waivers; pending flag comes from undecided reports. Query results, not mutable balance columns. | migration `006_group_proposals.sql::share_balances` |
 | `Share.confirmed_minor`, `pending_minor`, `status`; `Payment.status` — derived API fields | `1000`, `0`, `PARTIALLY_SETTLED`; `CONFIRMED` | Detail code derives totals/status from the View and decisions. `payments` has no stored `status` column. | `ledger.expense_detail/share_status`; `frontend/src/api.ts::Share/Payment` |
 | `Expense.outstanding_minor`, `status` — derived API fields | `8000`, `OPEN` | Sum of all Share balances: Sam 2000 + Casey 3000 + Jordan 3000. One settled Share does not settle the Expense. | `ledger.list_expenses/expense_detail` |
 | `payment_url` — nullable API string | `https://pay.example.test/u/alex` | Configured mock link returned only to the debtor with positive balance and no pending report. Browser opens it; no provider verification occurs. | `roomsync/config.py::PaymentLinks`; `ledger.expense_detail` |
@@ -114,6 +114,7 @@ inheritance relationship. Additional member role FKs are noted on the right.
 ```text
 members 1 -- * sessions                       member_id
 members 1 -- * group_memberships * -- 1 groups
+groups  1 -- * membership_events               member_id, actor_id -> members
 groups  1 -- * expenses                       group_id is nullable for legacy
 expenses 1 -- * expense_allocations * -- 1 members
 expenses 1 -- * payable_shares                debtor_id, recipient_id -> members
@@ -123,18 +124,31 @@ payable_shares 1 -- * disputes                 opened_by -> members; previous_di
 payable_shares 1 -- 0..1 open_disputes         protected current-Open constraint index
 disputes 1 -- 0..1 dispute_lifecycle_events    actor_id -> members; immutable terminal event
 disputes 1 -- * dispute_responses             author_id -> members
+disputes 1 -- * proposals                     author_id, recipient_id -> members
+proposals 1 -- * proposal_terms * -- 1 payable_shares
+proposals 1 -- * proposal_electorate * -- 1 members
+proposals 1 -- * proposal_votes/consents/events
+proposals 1 -- 0..1 proposal_acceptances
+disputes 1 -- 0..1 active_proposals            protected current-state index
 expenses 1 -- * audit_events                  actor_id -> members; payment_id optional
 expenses 1 -- * financial_adjustments         authorized_by -> members
 financial_adjustments 1 -- * share_adjustments * -- 1 payable_shares
+proposals 1 -- 0..1 financial_adjustments      unique proposal_id for redistribution
+payable_shares 1 -- * share_due_events
+payable_shares 1 -- * extension_requests 1 -- 0..1 extension_decisions
+payable_shares 1 -- 0..1 pending_extensions    protected pending index
+members 1 -- * reminder_jobs 1 -- * notifications
+notifications 1 -- 0..1 notification_reads    owner-only read receipt
 members 1 -- * idempotency_records            PK: (actor_id, request_key)
 ```
 
 `share_balances` independently aggregates Payments/Decisions and adjustment lines
 before joining them to Shares; it never joins their raw histories together.
-`expense_viewers` is a View over expenses plus active group membership, or
-original allocations for legacy expenses. It grants reads, not payment roles.
+`expense_viewers` grants active group access, original private legacy scope,
+or direct pre-exit allocations backed by immutable membership events. It grants
+reads, not payment/proposal roles. Rejoined users are deduplicated by UNION.
 `schema_migrations` is maintained by `db.migrate`, which applies SQL files 001,
-002, 003, 004 and 005 once under an advisory transaction lock. Setup invokes migration;
+002, 003, 004, 005, 006, 007 and 008 once under an advisory transaction lock. Setup invokes migration;
 starting Uvicorn does not automatically migrate.
 
 ## C. End-to-end workflows
@@ -371,7 +385,8 @@ Sam can then open Dispute 140 against up to 1500, with
 `previous_dispute_id:100`, and withdraw it via `POST /api/disputes/140/withdraw`
 with `{}` and a fresh key. Event 150 records WITHDRAWN. Neither terminal event
 changes Share 70's 1000 cash / 500 waiver / 1500 remaining. Other Expense 50
-Shares stay unchanged. Later receipts 1300/200 may settle Share 70, but neither
+Shares stay unchanged. After the redistribution in workflow 7, later receipts 800/200 may settle
+Share 70, but neither
 rewrite terminal outcomes nor remove either historical thread.
 
 | Identifier / relationship | Read or write responsibility |
@@ -397,9 +412,151 @@ closed thread. `disputeLifecycle` preserves uncertain closing requests through
 reload, while acknowledged success clears the draft before any detail refresh.
 Neither error recovery nor background refresh changes the selected expense URL.
 
-When proposals are introduced, terminal actions must cancel unexecuted proposals
-in this same transaction while preserving all history. No proposal storage or
-API exists in this delivery. Executed waivers remain unchanged by closing.
+The integrated implementation cancels unexecuted proposals in this same
+transaction, preserving all history. Executed waivers/redistributions remain
+unchanged. Resolve revision includes proposal decisions and net redistribution
+so unseen votes/adjustments require fresh review.
+
+### 7. Group proposal, public vote, personal consent and execution
+
+Continue the same fictional dataset, before optional later receipts.
+Disputes 100/140 are closed; Sam opens linked Dispute 160 on Share 70 at 1500.
+Alex publishes Proposal 170: Share 70 -500, Share 71 +250, Share 72 +250.
+Recipient stays Alex, electorate [1,2,3,4], required yes 3. Original allocations
+are still 3000 each; PAYER/EVEN is not rerun.
+
+~~~http
+POST /api/disputes/160/proposals
+Origin: http://127.0.0.1:8000
+Idempotency-Key: example-proposal-170
+Content-Type: application/json
+
+{"reason":"Redistribute the fee with individual consent.","terms":[
+ {"share_id":70,"delta_minor":-500},
+ {"share_id":71,"delta_minor":250},
+ {"share_id":72,"delta_minor":250}]}
+~~~
+
+**ProposalsPanel -> ActionForm -> Ledger.saveCommand -> submitCommand** preserves
+actor/path/payload/key -> **http.publish_proposal** validates Session/Origin/party
+-> **idempotent -> proposals.publish** -> Group lock, Open/active checks,
+ascending Share locks, latest balance/scope validation -> immutable terms and
+electorate, audit/cache -> commit -> independent detail reads.
+
+Alex, Sam and Casey post votes with choice YES. Group vote is APPROVED and
+locked; proposal is still ACTIVE and amounts remain 1500/3000/3000. Casey and
+Jordan separately POST /api/proposals/170/consents with accepted:true for exactly
++250 to Alex. An informed YES may additionally do this only with the explicit
+consent_to_increase flag. Sam separately POSTs /api/proposals/170/acceptance
+with accepted:true. Nobody else can supply Sam's decision or another consent.
+
+Each command -> **authorize_action** before replay -> **locked** checks membership/
+active state under Group coordination -> append vote/consent/author decision ->
+**evaluate** -> final voting result if determined -> all required consent and
+author acceptance -> ascending Share locks/latest balances -> Adjustment 180,
+lines (180,70,-500)/(180,71,+250)/(180,72,+250), EXECUTED event/audit/cache -> commit.
+The final prerequisite executes automatically; no separate Execute button.
+
+After execution: Sam cash 1000, waiver 500, redistribution -500, remaining 1000.
+Casey/Jordan owe 3250 each; Expense total remains 7500. Adjustment.authorized_by
+identifies the last-command actor (for example Jordan), not unilateral power to
+impose debt. Authority is the retained complete decision set. Dispute 160 stays
+Open; original claim/discussion and earlier terminal history remain.
+
+| Table or field | Meaning / consumer |
+| --- | --- |
+| proposal_terms.delta_minor / balance_at_publication_minor | Immutable exact signed change and preview snapshot; same Expense/Recipient, net zero. |
+| proposal_electorate / required_yes_votes | Fixed voters/threshold; new joins do not change either. |
+| proposal_votes | Named immutable revisions; latest voter record counts only until final result. |
+| proposal_consents / proposal_acceptances | Distinct exact personal increase and dispute-author resolution authorization. |
+| proposal_events / active_proposals | Immutable result/terminal events and protected one-active-per-Dispute index. |
+| financial_adjustments.proposal_id | Unique executed parent with exact terms; cash and waiver remain distinct. |
+| Share.redistributed_minor / redistributions | Independent net sum and actual executed line history, never a receipt. |
+| Share.proposal_revision | Ordered proposal/vote/consent/event/acceptance references used for fresh Resolve review. |
+
+A balance that cannot support exact terms cancels instead of resizing.
+Waiver supersedes affected unexecuted proposals; Resolve/Withdraw cancels its
+thread's active proposal. Group/Share locks and uniqueness prevent duplicate
+execution. Test both orders against receipt and electorate exit; injected errors
+roll back all prerequisite/event/adjustment/audit/retry writes.
+
+### 8. Date, extension, pending action and private delivery
+
+Share 70 defaults to Expense 50 posting + seven days. Alex POSTs
+/api/shares/70/due-date with an aware due_at/reason; Sam requests a later date via
+/api/shares/70/extensions. Alex decides through /api/extensions/<id>/decision
+with accepted/reason. **DuePanel -> ActionForm/submitCommand -> role/idempotent ->
+reminders.set_due/request_extension/decide_extension -> Group/Share lock ->
+request/decision/date event, job schedule, audit/cache -> commit**.
+Approval changes timing only; rejection keeps the date.
+
+| Table or field | Responsibility |
+| --- | --- |
+| share_due_events / share_schedules | Immutable changes; latest due instant or seven-day default. |
+| extension_requests / extension_decisions / pending_extensions | Immutable request/decision and protected one-pending index. |
+| reminder_preferences.collection_enabled | Private collection opt-out. |
+| reminder_jobs.job_key / next_run_at / active | Persistent per-Share/action schedule and coordination projection. |
+| notifications.job_key / scheduled_for | Immutable delivery with unique slot; visible only to owner with resource access. |
+| notification_reads | Inbox read receipt, unrelated to financial receipt confirmation. |
+
+FastAPI lifespan -> **reminders.worker_loop** every 30 seconds -> **run_due /
+ensure_jobs** -> candidate -> **deliver_one** in its own transaction ->
+Group/Share -> job FOR UPDATE SKIP LOCKED -> current suppression/access and
+rolling 24-hour check -> immutable notice -> advance schedule -> commit.
+Delivery slots advance beyond the last actual delivery even after exit/rejoin.
+Failed insertion does not consume a delivery; the CLI follows the same path.
+Inbox GET only reads, not delivers.
+
+Open Dispute 160 pauses the entire Share's collection; so do pending report/
+extension, opt-out, zero balance and debtor absence. Vote/consent/acceptance jobs
+remain separate; completed actions and ended proposals deactivate them. No
+expiry, penalty or implicit consent exists. Reconciliation can reactivate an
+eligible collection job on rejoin or a newly increased previously settled Share.
+
+**NotificationsPage** reads /api/notifications for the actor only. Links restore
+/groups/10?expense=50 while active or /history?expense=50 for an authorized
+former party. Mark-read checks the notification owner. Navigation always rereads
+resource authorization. No notification action changes money.
+
+### 9. Immediate exit, historical settlement, rejoin and JSON
+
+Suppose later unexecuted Proposal 190 on Dispute 160 includes Casey in its fixed
+electorate. Casey exits Group 10 while owing 3250. **ActionForm** confirms
+retained obligations -> POST /api/groups/10/exit -> **authorize_exit -> idempotent ->
+groups.exit_group** -> Group lock/current membership -> **cancel_for_exit** ->
+CANCELLED event/audit for 190 -> membership left + immutable EXITED event ->
+private notices to current members, cached response -> commit. Executed
+Adjustment 180 and all financial balances stay unchanged.
+
+**expense_viewers** UNIONs active group access, original private legacy scope and
+direct allocations on pre-exit group expenses backed by membership exit events.
+Casey can read Expense 50 and settle their own original Share through /history;
+unrelated later Expense 60 and current roster/group page are denied. A new 500
+self-report still leaves 3250 until Alex confirms. No new dispute/proposal/vote
+while absent; existing Open discussion and original settlement roles remain.
+
+**GroupHome** lists left membership as History. An active creator re-invites
+Casey; acceptance appends JOINED and restores the same identity/Share IDs.
+Group.invitation_id identifies the latest immutable INVITED event. The UI
+includes it in the join body; missing/stale IDs cannot rejoin after an exit.
+First-time legacy join requests remain compatible; active retries write nothing.
+An active member may re-invite the departed original creator only. No automatic
+successor, money transfer or resurrection of Proposal 190 occurs. Rejoined
+active access includes the established group-wide history, including absence.
+
+GET /api/expenses/50/export -> authorized repeatable-read detail and independently
+attached financial/discussion/proposal/date histories -> JSON without payment
+links, credentials or retry records. GET /api/history/export enumerates only the
+historical ledger under the same authorization view. Export cannot change money
+or reveal unrelated future group expenses.
+
+| Identifier or object | Scope |
+| --- | --- |
+| membership_events.kind / created_at | Immutable CREATED/INVITED/JOINED/EXITED facts; no fabricated prior events. |
+| group_memberships.status | invited/active/left projection; exit never deletes identity or financial records. |
+| Expense.viewer_active / Share.can_open_dispute | UI eligibility only; server independently checks each operation. |
+| CommandDraft | Account/path-scoped fields plus exact uncertain payload/key; recover even after a terminal result. |
+| Export format roomsync-history-v1 | Authorized JSON snapshot; no credential, bank verification or new write right. |
 
 ## D. Key lifecycles
 
@@ -434,12 +591,12 @@ API exists in this delivery. Executed waivers remain unchanged by closing.
   `PaymentReturn.confirmReport` creates a report only after the explicit button.
 - **Cash, waiver, balance and claim:** after Payment 90, Sam owes 2000 and
   originally claimed 500. Waiver 120 reduces remaining to 1500 without changing
-  1000 cash. A later 1300 receipt (Payment 91) leaves 200; a final 200 receipt
-  (Payment 92) leaves zero: 2500 cash + 500 waived = original 3000. Dispute 100
-  still records 500. Without explicit closure it stays Open and accepts authorized
-  replies; following workflow 6, Disputes 100/140 stay Resolved/Withdrawn and
-  read-only instead. Casey/Jordan keep Expense 50 OPEN at 6000. No current dispute
-  coverage or voting is computed. Closure is independent of financial settlement.
+  1000 cash. Workflow 7 additionally redistributes -500 to Sam, leaving 1000. A later 800
+  receipt (Payment 91) leaves 200; a final 200 receipt (Payment 92) leaves zero:
+  2000 cash + 500 waiver + 500 debt reduction = original 3000. Disputes 100/140
+  stay closed/read-only; the later thread 160 stays Open until explicit closure.
+  Casey/Jordan each retain 3250, keeping Expense 50 Open at 6500. No current
+  disputed-coverage amount is computed. Closure is independent of settlement.
 
 All financial/discussion writes use one `db.connect` transaction for the fact,
 audit and idempotency result. Exceptions roll all three back. Share row locks
@@ -480,5 +637,12 @@ in `frontend/tests/slice-three-a.spec.ts` (including last receipt -> reload ->
 continued responses). See TEST_PLAN for the full acceptance matrix and README
 for isolated test commands. Waiver regressions live in `tests/test_recipient_waivers.py`
 and `frontend/tests/recipient-waivers.spec.ts`. Lifecycle regressions live in `tests/test_dispute_lifecycle.py` and
-`frontend/tests/dispute-lifecycle.spec.ts`. Voting, redistribution, reminders and
-exit are not implemented. The roadmap remains five product slices.
+`frontend/tests/dispute-lifecycle.spec.ts`. Integrated voting, redistribution, reminders and exit are indexed in the
+workflow and data sections above.
+See ENGINEERING_PROGRESS and DEMO_WALKTHROUGH for verification and owner steps.
+
+Payment-return walkthrough: PaymentReportForm -> rememberPaymentJump -> mock
+external page -> PaymentReturn -> readJumpExpense (verify original identities
+and latest resource access) -> visibleExpenseAddress (group when viewer_active,
+otherwise history) -> explicit report using the original durable operation key.
+The former-member browser case in complete-mvp.spec.ts follows this whole path.

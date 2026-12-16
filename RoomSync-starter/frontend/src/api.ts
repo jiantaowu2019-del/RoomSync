@@ -1,11 +1,13 @@
 export type Member = { id: number; display_name: string };
 export type Session = { viewer: Member };
-export type Group = { id: number; name: string; creator_id: number; status: "invited" | "active" };
-export type GroupDetail = Pick<Group, "id" | "name" | "creator_id"> & { members: Member[] };
+export type Group = { id: number; name: string; creator_id: number; status: "invited" | "active" | "left"; invitation_id: number | null };
+export type GroupDetail = Pick<Group, "id" | "name" | "creator_id"> & { members: Member[]; can_invite: boolean; creator_active: boolean };
 export type RemainderPolicy = "PAYER" | "EVEN";
 export type ExpenseRow = {
   id: number;
   description: string;
+  group_id: number | null;
+  group_name: string | null;
   original_payer: string;
   total_minor: number;
   outstanding_minor: number;
@@ -46,6 +48,12 @@ export type Share = {
   amount_minor: number;
   confirmed_minor: number;
   waived_minor: number;
+  redistributed_minor: number;
+  redistributions: { id: number; proposal_id: number; actor: string; reason: string; delta_minor: number; created_at: string }[];
+  can_open_dispute: boolean;
+  due_at: string;
+  due_history: { id: number; actor: string; due_at: string; reason: string; created_at: string }[];
+  extensions: { id: number; actor: string; reason: string; proposed_due_at: string; accepted: boolean | null; decision_reason: string | null; decided_by: string | null }[];
   waivers: { id: number; amount_minor: number; authorized_by_name: string; reason: string; created_at: string }[];
   pending_minor: number;
   payment_pending: boolean;
@@ -58,12 +66,25 @@ export type Share = {
   active_dispute_revision: string | null;
 };
 export type Expense = ExpenseRow & {
+  viewer_active: boolean;
   original_payer_id: number;
   group_id: number | null;
   remainder_policy: RemainderPolicy | null;
   allocations: { member_id: number; display_name: string; amount_minor: number }[];
   shares: Share[];
   audit: { id: number; actor: string; kind: string; created_at: string }[];
+  proposals: Proposal[];
+};
+
+export type Proposal = {
+  id: number; dispute_id: number; author_id: number; author: string; reason: string;
+  status: string; vote_status: "PENDING" | "APPROVED" | "REJECTED"; required_yes_votes: number;
+  terms: { share_id: number; debtor_id: number; debtor: string; delta_minor: number; balance_at_publication_minor: number }[];
+  electorate: { member_id: number; actor: string }[];
+  votes: { id: number; voter_id: number; actor: string; choice: string; created_at: string }[];
+  consents: { id: number; member_id: number; actor: string; accepted: boolean; created_at: string }[];
+  acceptances: { actor_id: number; actor: string; accepted: boolean; created_at: string }[];
+  events: { id: number; actor: string; kind: string; details: { reason?: string }; created_at: string }[];
 };
 
 export class ApiError extends Error {

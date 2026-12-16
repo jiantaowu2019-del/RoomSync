@@ -132,7 +132,9 @@ def test_visibility_and_role_checks_before_and_after_accepting(accounts):
     assert confirm(jordan, payment_id).status_code == 404
     assert write(jordan, reject_url, reason).status_code == 404
     assert member_ids["jordan"] not in {m["id"] for m in alex.get(group_path).json()["members"]}
-    assert {"id": group_id, "name": "Visibility", "creator_id": member_ids["alex"], "status": "invited"} in jordan.get("/api/groups").json()
+    invitation=next(g for g in jordan.get("/api/groups").json() if g["id"]==group_id)
+    assert isinstance(invitation["invitation_id"],int) and invitation["invitation_id"]>0
+    assert invitation=={"id":group_id,"name":"Visibility","creator_id":member_ids["alex"],"status":"invited","invitation_id":invitation["invitation_id"]}
     assert sam.post(group_path + "/invitations", json={"username": "jordan"}, headers={"Origin": ORIGIN}).status_code == 403
 
     assert jordan.post(group_path + "/join", headers={"Origin": ORIGIN}).status_code == 204
@@ -259,18 +261,28 @@ def test_migrate_real_slice_one_schema_and_confirm_pending_record():
                 share = {"id": cur.fetchone()["id"], "expense_id": expense_id}
                 if state == "unpaid":
                     continue
+                def original_report():
+                    # Seed a real 001 database without calling the current
+                    # group-aware service before its migrations exist.
+                    cur.execute("INSERT INTO payments (share_id,reported_by,amount_minor) VALUES (%s,%s,%s) RETURNING id",
+                                (share["id"],sam_id,total//2))
+                    original_id=cur.fetchone()["id"]
+                    ledger.audit(cur,expense_id,sam_id,"PAYMENT_REPORTED",{"amount_minor":total//2},original_id)
+                    return {"id":original_id,"status":"REPORTED"}
                 saved = idempotent(
                     cur, sam_id, f"legacy-{state}", f"report:{share['id']}", Amount(amount_minor=total // 2),
-                    lambda: ledger.report_payment(cur, share, sam_id, total // 2),
+                    original_report,
                 )
                 payment_id = saved["id"]
                 records[state]["share"] = share["id"]
                 records[state]["payment"] = payment_id
                 payment = {"id": payment_id, "share_id": share["id"], "amount_minor": total // 2, "expense_id": expense_id}
                 if state == "rejected":
-                    ledger.decide_payment(cur, payment, alex_id, reason="Legacy rejection")
+                    cur.execute("INSERT INTO payment_decisions (payment_id,recipient_id,kind,reason) VALUES (%s,%s,'REJECTED','Legacy rejection')",(payment_id,alex_id))
+                    ledger.audit(cur,expense_id,alex_id,"PAYMENT_REJECTED",{"reason":"Legacy rejection"},payment_id)
                 elif state == "settled":
-                    ledger.decide_payment(cur, payment, alex_id, amount_minor=total // 2)
+                    cur.execute("INSERT INTO payment_decisions (payment_id,recipient_id,kind,amount_minor) VALUES (%s,%s,'CONFIRMED',%s)",(payment_id,alex_id,total//2))
+                    ledger.audit(cur,expense_id,alex_id,"PAYMENT_CONFIRMED",{"amount_minor":total//2},payment_id)
             snapshot_queries = (
                 "SELECT id, original_payer_id, other_member_id, description, total_minor, currency, created_at FROM expenses ORDER BY id",
                 "SELECT id, expense_id, debtor_id, recipient_id, amount_minor, outstanding_minor, payment_pending FROM share_balances ORDER BY id",

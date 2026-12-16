@@ -71,15 +71,21 @@ class Settings:
     database_url: str
     origin: str
     links: PaymentLinks
+    reminder_worker: bool = False
+    reminder_interval_seconds: float = 30
 
     def __post_init__(self):
         validate_origin(self.origin)
 
     @classmethod
     def from_env(cls):
+        worker = os.getenv("ROOMSYNC_REMINDER_WORKER", "1")
+        if worker not in ("0", "1"):
+            raise ValueError("ROOMSYNC_REMINDER_WORKER must be 0 or 1.")
         return cls(
             database_url=os.getenv("ROOMSYNC_DATABASE_URL") or local_database_url(),
             origin=os.getenv("ROOMSYNC_ORIGIN", "http://127.0.0.1:8000"),
+            reminder_worker=worker == "1",
             links=PaymentLinks(
                 host=os.getenv("ROOMSYNC_PAYMENT_HOST", MOCK_HOST),
                 path_prefix=os.getenv("ROOMSYNC_PAYMENT_PATH_PREFIX", MOCK_PATH_PREFIX),

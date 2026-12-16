@@ -1,13 +1,28 @@
-# RoomSync — Delivered Slice 3 features
+# RoomSync — Local MVP, Slices 1-5
 
 RoomSync splits a group expense in USD and tracks each member's outstanding
 share from payment report through receipt confirmation. Alex, Sam, Casey, and
-Jordan are the demo accounts. Slice 3A adds per-share disputes and append-only
-responses, independent of financial settlement. Slice 3 also adds recipient-only
-waivers with separate confirmed cash, waiver and remaining totals, debtor-only
-Resolve/Withdraw and linked historical dispute threads. Redistribution, voting,
-reminders and exit remain future work within the five-slice roadmap. See the
-[waiver walkthrough](docs/TEST_PLAN.md#owner-manual-walkthrough) for acceptance.
+Jordan are the demo accounts. The integrated MVP includes partial payments,
+recipient waivers, historical disputes, fixed-electorate public voting,
+individually consented redistribution, due dates/extensions, persistent private
+in-app reminders, immediate exit, scoped historical settlement and JSON export.
+Original allocations, cash, waivers and redistribution remain distinct.
+
+Start with the [complete four-account walkthrough](docs/DEMO_WALKTHROUGH.md),
+then use [ENGINEERING_PROGRESS](docs/ENGINEERING_PROGRESS.md) for slice-indexed
+technical choices, [CODE_REVIEW_MAP](docs/CODE_REVIEW_MAP.md) for concrete call
+chains and [TEST_PLAN](docs/TEST_PLAN.md) for automated acceptance coverage.
+Real payments, external notification providers and general reversal/amendment
+remain outside this local demo. Earlier slice walkthroughs below remain useful
+regressions; the integrated guide covers current behavior and assumed defaults.
+
+| Product slice | Local capability |
+| --- | --- |
+| 1 | Authenticated two-user ledger, external mock handoff, report/confirm/reject and audit |
+| 2 | Groups, invitations, chosen allocations, partial payments and safe return/retry drafts |
+| 3 | Discussion, waiver, closed historical threads, voting, explicit consent and exact redistribution |
+| 4 | Recipient-owned dates, extensions, private durable reminders and pending actions |
+| 5 | Immediate exit, direct historical access/settlement, invitation rejoin and JSON export |
 
 ## Run locally on Windows
 
@@ -187,7 +202,8 @@ respond. Historical two-person threads remain private to their original parties.
 
 - Start at `roomsync/http.py::get_expense`, then
   `roomsync/ledger.py::expense_detail` and the `share_balances` view in migration
-  001. This is the unchanged financial calculation.
+  006. Confirmed cash is still independently aggregated; waiver and net
+  redistribution are separate adjustments, never duplicate receipts.
 - Continue at `roomsync/disputes.py::attach_threads`: one batch reads threads,
   another reads responses; ID maps attach them without summing discussion rows.
 - Read `tests/test_slice_three_a.py::test_two_responses_do_not_multiply_receipts_and_claim_never_changes`,
@@ -200,7 +216,8 @@ respond. Historical two-person threads remain private to their original parties.
 ## Manual acceptance: dispute lifecycle and history
 
 After stopping the web server, build the frontend and run setup with the existing
-configuration as above; migration 005 preserves all prior records. Uvicorn does
+configuration as above; setup applies migrations through 008 while preserving
+all prior records. Uvicorn does
 not apply migrations automatically. Do not recreate an existing database/volume.
 
 In separate Alex and Sam sessions, use a four-person group. Sam posts $100,

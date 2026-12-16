@@ -1,6 +1,8 @@
 import hashlib
 import json
 import secrets
+import asyncio
+from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Annotated, Literal
 
@@ -8,9 +10,10 @@ from fastapi import FastAPI, Header, HTTPException, Request, Response
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from psycopg2.extras import Json
-from pydantic import BaseModel, ConfigDict, Field, StringConstraints
+from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, StringConstraints
+from fastapi.encoders import jsonable_encoder
 
-from . import adjustments, disputes, groups, ledger
+from . import adjustments, disputes, groups, ledger, proposals, reminders
 from .auth import COOKIE, SESSION_LIFETIME, authenticate, session_token_hash, viewer
 from .config import Settings
 from .db import connect
@@ -45,6 +48,10 @@ class NewGroup(Payload):
 
 class Invitation(Payload):
     username: Annotated[str, Field(min_length=1, max_length=64, pattern=r"^[a-z0-9_-]+$")]
+
+
+class JoinInvitation(Payload):
+    invitation_id: Annotated[ResourceId, Field(strict=True)] | None = None
 
 
 class NewExpense(Payload):
@@ -83,8 +90,40 @@ class DisputeResolution(Payload):
     outcome_revision: Annotated[str, Field(pattern=r"^[a-f0-9]{64}$")]
 
 
+class ProposalTerm(Payload):
+    share_id: Annotated[ResourceId, Field(strict=True)]
+    delta_minor: Annotated[int, Field(strict=True, ge=-9007199254740991, le=9007199254740991)]
+
+
+class NewProposal(Payload):
+    reason: NonBlankReason
+    terms: Annotated[list[ProposalTerm], Field(min_length=2, max_length=100)]
+
+
+class Vote(Payload):
+    choice: Literal["YES", "NO", "ABSTAIN"]
+    consent_to_increase: Annotated[bool, Field(strict=True)] = False
+
+
+class Acceptance(Payload):
+    accepted: Annotated[bool, Field(strict=True)]
+
+
+class DueDate(Payload):
+    due_at: AwareDatetime
+    reason: NonBlankReason
+
+
+class ExtensionDecision(Acceptance):
+    reason: NonBlankReason
+
+
+class ReminderPreference(Payload):
+    collection_enabled: Annotated[bool, Field(strict=True)]
+
+
 def idempotent(cur, actor_id, request_key, route, payload, operation):
-    canonical = json.dumps([route, payload.model_dump()], sort_keys=True)
+    canonical = json.dumps([route, payload.model_dump(mode="json")], sort_keys=True)
     fingerprint = hashlib.sha256(canonical.encode()).hexdigest()
     cur.execute("""
         INSERT INTO idempotency_records (actor_id, request_key, fingerprint)
@@ -110,7 +149,17 @@ def idempotent(cur, actor_id, request_key, route, payload, operation):
 
 def create_app(settings: Settings | None = None):
     settings = settings or Settings.from_env()
-    app = FastAPI(title="RoomSync", docs_url=None, redoc_url=None, openapi_url=None)
+    @asynccontextmanager
+    async def lifespan(app):
+        stop = asyncio.Event()
+        worker = asyncio.create_task(reminders.worker_loop(settings, stop)) if settings.reminder_worker else None
+        try:
+            yield
+        finally:
+            stop.set()
+            if worker:
+                await worker
+    app = FastAPI(title="RoomSync", docs_url=None, redoc_url=None, openapi_url=None, lifespan=lifespan)
 
     @app.middleware("http")
     async def api_security(request, call_next):
@@ -178,9 +227,17 @@ def create_app(settings: Settings | None = None):
             groups.invite(cur, group_id, viewer(cur, request)["id"], payload.username)
 
     @app.post("/api/groups/{group_id}/join", status_code=204)
-    def join_group(group_id: ResourceId, request: Request):
+    def join_group(group_id: ResourceId, request: Request, payload: JoinInvitation | None = None):
         with connect(settings.database_url) as db, db.cursor() as cur:
-            groups.join(cur, group_id, viewer(cur, request)["id"])
+            groups.join(cur, group_id, viewer(cur, request)["id"],payload.invitation_id if payload else None)
+
+    @app.post("/api/groups/{group_id}/exit")
+    def exit_group(group_id: ResourceId, payload: Payload, request: Request, key: RequestKey):
+        with connect(settings.database_url) as db, db.cursor() as cur:
+            actor = viewer(cur, request)["id"]
+            groups.authorize_exit(cur, group_id, actor)
+            return idempotent(cur, actor, key, f"exit-group:{group_id}", payload,
+                              lambda: groups.exit_group(cur, group_id, actor))
 
     @app.get("/api/groups/{group_id}/expenses")
     def get_group_expenses(group_id: ResourceId, request: Request):
@@ -221,9 +278,138 @@ def create_app(settings: Settings | None = None):
             cur.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY")
             actor = viewer(cur, request)["id"]
             expense = ledger.expense_detail(cur, expense_id, actor, settings.links)
+            cur.execute("SELECT 1 FROM group_memberships WHERE group_id=%s AND member_id=%s AND status='active'",(expense["group_id"],actor))
+            expense["viewer_active"] = cur.fetchone() is not None
             adjustments.attach_history(cur, expense["shares"])
+            proposals.attach_history(cur, expense)
             disputes.attach_threads(cur, expense["shares"])
+            reminders.attach_schedules(cur, expense["shares"])
+            for share in expense["shares"]:
+                share["can_open_dispute"] = actor == share["debtor_id"] and share["outstanding_minor"] > 0 and (expense["group_id"] is None or expense["viewer_active"])
             return expense
+
+    @app.get("/api/expenses/{expense_id}/export")
+    def export_expense(expense_id: ResourceId, request: Request):
+        result = get_expense(expense_id, request)
+        for share in result["shares"]:
+            share.pop("payment_url", None)
+            share.pop("active_dispute_revision", None)
+        return JSONResponse(jsonable_encoder({"format":"roomsync-history-v1","expense":result}),
+                            headers={"Content-Disposition":f'attachment; filename="roomsync-expense-{expense_id}.json"'})
+
+    @app.get("/api/history/export")
+    def export_history(request: Request):
+        with connect(settings.database_url) as db, db.cursor() as cur:
+            cur.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY")
+            actor = viewer(cur, request)["id"]
+            records = []
+            for row in ledger.list_expenses(cur,actor):
+                expense = ledger.expense_detail(cur,row["id"],actor,settings.links)
+                adjustments.attach_history(cur,expense["shares"])
+                proposals.attach_history(cur,expense)
+                disputes.attach_threads(cur,expense["shares"])
+                reminders.attach_schedules(cur,expense["shares"])
+                for share in expense["shares"]:
+                    share.pop("payment_url",None)
+                    share.pop("active_dispute_revision",None)
+                records.append(expense)
+            return JSONResponse(jsonable_encoder({"format":"roomsync-history-v1","expenses":records}),
+                                headers={"Content-Disposition":'attachment; filename="roomsync-history.json"'})
+
+    @app.post("/api/shares/{share_id}/due-date", status_code=201)
+    def set_due_date(share_id: ResourceId, payload: DueDate, request: Request, key: RequestKey):
+        with connect(settings.database_url) as db, db.cursor() as cur:
+            actor=viewer(cur,request)["id"]
+            share=reminders.authorize_share(cur,share_id,actor,recipient=True)
+            return idempotent(cur,actor,key,f"due-date:{share_id}",payload,
+                              lambda:reminders.set_due(cur,share,actor,payload.due_at,payload.reason))
+
+    @app.post("/api/shares/{share_id}/extensions", status_code=201)
+    def request_extension(share_id: ResourceId, payload: DueDate, request: Request, key: RequestKey):
+        with connect(settings.database_url) as db, db.cursor() as cur:
+            actor=viewer(cur,request)["id"]
+            share=reminders.authorize_share(cur,share_id,actor)
+            return idempotent(cur,actor,key,f"extension:{share_id}",payload,
+                              lambda:reminders.request_extension(cur,share,actor,payload.due_at,payload.reason))
+
+    @app.post("/api/extensions/{extension_id}/decision")
+    def decide_extension(extension_id: ResourceId, payload: ExtensionDecision, request: Request, key: RequestKey):
+        with connect(settings.database_url) as db, db.cursor() as cur:
+            actor=viewer(cur,request)["id"]
+            reminders.authorize_decision(cur,extension_id,actor)
+            return idempotent(cur,actor,key,f"extension-decision:{extension_id}",payload,
+                              lambda:reminders.decide_extension(cur,extension_id,actor,payload.accepted,payload.reason))
+
+    @app.get("/api/notifications")
+    def notifications(request: Request):
+        with connect(settings.database_url) as db, db.cursor() as cur:
+            actor=viewer(cur,request)["id"]
+            return reminders.inbox(cur,actor)
+
+    @app.post("/api/notifications/{notification_id}/read")
+    def read_notification(notification_id: ResourceId, payload: Payload, request: Request, key: RequestKey):
+        with connect(settings.database_url) as db, db.cursor() as cur:
+            actor=viewer(cur,request)["id"]
+            cur.execute("SELECT 1 FROM notifications WHERE id=%s AND member_id=%s",(notification_id,actor))
+            if cur.fetchone() is None:
+                raise HTTPException(404,"Notification not found.")
+            return idempotent(cur,actor,key,f"read-notification:{notification_id}",payload,
+                              lambda:reminders.mark_read(cur,notification_id,actor))
+
+    @app.post("/api/reminder-preferences")
+    def set_preferences(payload: ReminderPreference, request: Request, key: RequestKey):
+        with connect(settings.database_url) as db, db.cursor() as cur:
+            actor=viewer(cur,request)["id"]
+            def save():
+                cur.execute("""INSERT INTO reminder_preferences VALUES (%s,%s) ON CONFLICT (member_id)
+                               DO UPDATE SET collection_enabled=EXCLUDED.collection_enabled""",(actor,payload.collection_enabled))
+                return payload.model_dump()
+            return idempotent(cur,actor,key,"reminder-preferences",payload,save)
+
+    @app.post("/api/disputes/{dispute_id}/proposals", status_code=201)
+    def publish_proposal(dispute_id: ResourceId, payload: NewProposal, request: Request, key: RequestKey):
+        with connect(settings.database_url) as db, db.cursor() as cur:
+            actor = viewer(cur, request)["id"]
+            dispute = disputes.authorize_response(cur, dispute_id, actor)
+            cur.execute("SELECT group_id FROM expenses WHERE id=%s", (dispute["expense_id"],))
+            proposals.require_member(cur, cur.fetchone()["group_id"], actor)
+            if any(t.delta_minor == 0 for t in payload.terms):
+                raise HTTPException(422, "Each proposed change must be nonzero.")
+            payload.terms.sort(key=lambda t: t.share_id)
+            return idempotent(cur, actor, key, f"publish-proposal:{dispute_id}", payload,
+                              lambda: proposals.publish(cur, dispute, actor, [t.model_dump() for t in payload.terms], payload.reason))
+
+    @app.post("/api/proposals/{proposal_id}/votes", status_code=201)
+    def record_vote(proposal_id: ResourceId, payload: Vote, request: Request, key: RequestKey):
+        with connect(settings.database_url) as db, db.cursor() as cur:
+            actor = viewer(cur, request)["id"]
+            proposals.authorize_action(cur, proposal_id, actor, "vote")
+            return idempotent(cur, actor, key, f"proposal-vote:{proposal_id}", payload,
+                              lambda: proposals.vote(cur, proposal_id, actor, payload.choice, payload.consent_to_increase))
+
+    @app.post("/api/proposals/{proposal_id}/consents", status_code=201)
+    def record_consent(proposal_id: ResourceId, payload: Acceptance, request: Request, key: RequestKey):
+        with connect(settings.database_url) as db, db.cursor() as cur:
+            actor = viewer(cur, request)["id"]
+            proposals.authorize_action(cur, proposal_id, actor, "consent")
+            return idempotent(cur, actor, key, f"proposal-consent:{proposal_id}", payload,
+                              lambda: proposals.consent(cur, proposal_id, actor, payload.accepted))
+
+    @app.post("/api/proposals/{proposal_id}/acceptance")
+    def accept_proposal(proposal_id: ResourceId, payload: Acceptance, request: Request, key: RequestKey):
+        with connect(settings.database_url) as db, db.cursor() as cur:
+            actor = viewer(cur, request)["id"]
+            proposals.authorize_action(cur, proposal_id, actor, "accept")
+            return idempotent(cur, actor, key, f"proposal-acceptance:{proposal_id}", payload,
+                              lambda: proposals.accept(cur, proposal_id, actor, payload.accepted))
+
+    @app.post("/api/proposals/{proposal_id}/withdraw")
+    def withdraw_proposal(proposal_id: ResourceId, payload: Payload, request: Request, key: RequestKey):
+        with connect(settings.database_url) as db, db.cursor() as cur:
+            actor = viewer(cur, request)["id"]
+            proposals.authorize_action(cur, proposal_id, actor, "withdraw")
+            return idempotent(cur, actor, key, f"proposal-withdraw:{proposal_id}", payload,
+                              lambda: proposals.withdraw(cur, proposal_id, actor))
 
     @app.post("/api/shares/{share_id}/waivers", status_code=201)
     def waive_share(share_id: ResourceId, payload: NewWaiver, request: Request, key: RequestKey):
@@ -294,6 +480,7 @@ def create_app(settings: Settings | None = None):
 
     @app.get("/", include_in_schema=False)
     @app.get("/history", include_in_schema=False)
+    @app.get("/notifications", include_in_schema=False)
     @app.get("/groups/{group_id}", include_in_schema=False)
     def home():
         index = DIST / "index.html"

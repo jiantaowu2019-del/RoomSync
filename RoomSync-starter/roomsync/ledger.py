@@ -2,6 +2,7 @@ from fastapi import HTTPException
 from psycopg2.extras import Json
 
 from .allocation import equal_allocations
+from . import coordination
 
 
 def audit(cur, expense_id, actor_id, kind, details, payment_id=None):
@@ -57,6 +58,7 @@ def validate_group_participants(cur, group_id, payer_id, participant_ids):
 
 
 def create_group_expense(cur, group_id, actor_id, description, total_minor, participant_ids, remainder_policy):
+    coordination.lock_group(cur, group_id)
     validate_group_participants(cur, group_id, actor_id, participant_ids)
     allocations = equal_allocations(total_minor, actor_id, participant_ids, remainder_policy)
     cur.execute("""
@@ -90,7 +92,7 @@ def add_allocations(cur, expense_id, payer_id, allocations):
 
 def list_expenses(cur, actor_id, group_id=None):
     cur.execute("""
-        SELECT e.id, e.description, e.total_minor, e.created_at, e.currency,
+        SELECT e.id, e.group_id, g.name AS group_name, e.description, e.total_minor, e.created_at, e.currency,
                m.display_name AS original_payer,
                COALESCE((SELECT sum(s.outstanding_minor)
                          FROM share_balances s WHERE s.expense_id = e.id), 0)::bigint
@@ -99,19 +101,26 @@ def list_expenses(cur, actor_id, group_id=None):
                    SELECT 1 FROM share_balances s WHERE s.expense_id = e.id AND s.outstanding_minor <> 0
                ) THEN 'OPEN' ELSE 'SETTLED' END AS status
         FROM expenses e JOIN members m ON m.id = e.original_payer_id
+        LEFT JOIN groups g ON g.id=e.group_id
         JOIN expense_viewers v ON v.expense_id = e.id
-        WHERE v.member_id = %s AND e.group_id IS NOT DISTINCT FROM %s
+        WHERE v.member_id = %s AND (
+            (%s IS NOT NULL AND e.group_id=%s) OR
+            (%s IS NULL AND (e.group_id IS NULL OR NOT EXISTS (
+                SELECT 1 FROM group_memberships gm WHERE gm.group_id=e.group_id AND gm.member_id=%s AND gm.status='active'
+            )))
+        )
         ORDER BY e.id DESC
-    """, (actor_id, group_id))
+    """, (actor_id, group_id, group_id, group_id, actor_id))
     return cur.fetchall()
 
 
 def expense_detail(cur, expense_id, actor_id, links):
     cur.execute("""
-        SELECT e.*, p.display_name AS original_payer, m.display_name AS other_member
+        SELECT e.*, g.name AS group_name, p.display_name AS original_payer, m.display_name AS other_member
         FROM expenses e
         JOIN members p ON p.id = e.original_payer_id
         LEFT JOIN members m ON m.id = e.other_member_id
+        LEFT JOIN groups g ON g.id=e.group_id
         JOIN expense_viewers v ON v.expense_id = e.id
         WHERE e.id = %s AND v.member_id = %s
     """, (expense_id, actor_id))
@@ -167,7 +176,7 @@ def share_status(share):
         return "SETTLED"
     if share["payment_pending"]:
         return "PAYMENT_REPORTED"
-    return "PARTIALLY_SETTLED" if share["outstanding_minor"] < share["amount_minor"] else "UNPAID"
+    return "PARTIALLY_SETTLED" if share["confirmed_minor"] + share.get("waived_minor",0) > 0 or share["outstanding_minor"] < share["amount_minor"] else "UNPAID"
 
 
 def authorize_share(cur, share_id, actor_id):
@@ -200,13 +209,18 @@ def authorize_payment(cur, payment_id, actor_id):
 
 
 def locked_balance(cur, share_id):
-    cur.execute("SELECT id FROM payable_shares WHERE id = %s FOR UPDATE", (share_id,))
+    cur.execute("SELECT expense_id FROM payable_shares WHERE id=%s", (share_id,))
+    share = cur.fetchone()
+    if share:
+        coordination.lock_expense(cur, share["expense_id"])
+    cur.execute("SELECT id FROM payable_shares WHERE id = %s FOR NO KEY UPDATE", (share_id,))
     cur.execute("SELECT * FROM share_balances WHERE id = %s", (share_id,))
     return cur.fetchone()
 
 
 def report_payment(cur, share, actor_id, amount_minor):
     balance = locked_balance(cur, share["id"])
+    authorize_share(cur, share["id"], actor_id)
     if not balance["outstanding_minor"] or balance["payment_pending"]:
         raise HTTPException(409, "This share is settled or already has a pending report.")
     if amount_minor <= 0 or amount_minor > balance["outstanding_minor"]:
@@ -223,6 +237,7 @@ def report_payment(cur, share, actor_id, amount_minor):
 
 def decide_payment(cur, payment, actor_id, *, amount_minor=None, reason=None):
     balance = locked_balance(cur, payment["share_id"])
+    authorize_payment(cur, payment["id"], actor_id)
     cur.execute("SELECT 1 FROM payment_decisions WHERE payment_id = %s", (payment["id"],))
     if cur.fetchone():
         raise HTTPException(409, "This payment report already has a decision.")

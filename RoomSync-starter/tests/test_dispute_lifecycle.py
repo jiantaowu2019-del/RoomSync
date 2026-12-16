@@ -337,8 +337,9 @@ def test_migration_preserves_old_waivers_threads_and_private_pending_payments():
                 seed_member(cur, name, name.capitalize(), password)
             cur.execute("SELECT username, id FROM members")
             members = {m["username"]: m["id"] for m in cur.fetchall()}
-            group_id = groups.create_group(cur, members["alex"], "Pre-lifecycle group")["id"]
-            for name in ("sam", "casey", "jordan"):
+            cur.execute("INSERT INTO groups (name,creator_id) VALUES ('Pre-lifecycle group',%s) RETURNING id", (members["alex"],))
+            group_id = cur.fetchone()["id"]
+            for name in ("alex", "sam", "casey", "jordan"):
                 cur.execute("INSERT INTO group_memberships VALUES (%s, %s, 'active')", (group_id, members[name]))
             expense_id = ledger.create_group_expense(cur, group_id, members["sam"], "Original food", 10000, list(members.values()), "PAYER")["id"]
             cur.execute("SELECT * FROM payable_shares WHERE expense_id = %s AND debtor_id = %s", (expense_id, members["alex"]))
@@ -349,14 +350,20 @@ def test_migration_preserves_old_waivers_threads_and_private_pending_payments():
                            VALUES (%s, %s, 500, 700, 'Preserve original claim') RETURNING id""", (share["id"], members["alex"]))
             thread_id = cur.fetchone()["id"]
             cur.execute("INSERT INTO dispute_responses (dispute_id, author_id, body) VALUES (%s, %s, 'Original response')", (thread_id, members["sam"]))
-            adjustments.waive(cur, share, members["sam"], 300, "Original waiver")
+            cur.execute("""INSERT INTO financial_adjustments (expense_id,kind,authorized_by,reason)
+                           VALUES (%s,'WAIVER',%s,'Original waiver') RETURNING id""", (expense_id,members["sam"]))
+            adjustment_id = cur.fetchone()["id"]
+            cur.execute("INSERT INTO share_adjustments VALUES (%s,%s,%s,-300)", (adjustment_id,share["id"],expense_id))
+            ledger.audit(cur,expense_id,members["sam"],"SHARE_WAIVED",{"adjustment_id":adjustment_id})
             legacy_id = ledger.create_expense(cur, members["alex"], "Legacy pending", 6000)["id"]
             cur.execute("SELECT * FROM payable_shares WHERE expense_id = %s", (legacy_id,))
             legacy_share = cur.fetchone()
             pending_id = ledger.report_payment(cur, legacy_share, members["sam"], 500)["id"]
             tables = ("expenses", "expense_allocations", "payable_shares", "payments", "payment_decisions", "audit_events",
                       "idempotency_records", "disputes", "dispute_responses", "financial_adjustments", "share_adjustments")
-            queries = {table: f"SELECT {'id, share_id, opened_by, claimed_minor, outstanding_at_open_minor, reason, created_at' if table == 'disputes' else '*'} FROM {table} ORDER BY 1, 2" for table in tables}
+            columns = {"disputes":"id, share_id, opened_by, claimed_minor, outstanding_at_open_minor, reason, created_at",
+                       "financial_adjustments":"id, expense_id, kind, authorized_by, reason, created_at"}
+            queries = {table: f"SELECT {columns.get(table, '*')} FROM {table} ORDER BY 1, 2" for table in tables}
             snapshots = {}
             for table, query in queries.items():
                 cur.execute(query)

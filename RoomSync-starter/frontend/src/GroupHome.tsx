@@ -79,8 +79,9 @@ export function GroupHome({ session, onLogout }: { session: Session; onLogout: (
       <nav className="group-list" aria-label="Ledgers">
         {groups.map(group => group.status === "active"
           ? <a className="secondary" key={group.id} href={`/groups/${group.id}`}>{group.name}</a>
+          : group.status === "left" ? <a className="secondary" key={group.id} href="/history">History: {group.name}</a>
           : <button className="secondary" key={group.id} disabled={busy} onClick={() => void run(async () => {
-              await api(`/groups/${group.id}/join`, { method: "POST" });
+              await submit(`/groups/${group.id}/join`, JSON.stringify({ invitation_id: group.invitation_id }));
               window.location.assign(`/groups/${group.id}`);
             })}>Accept invitation to {group.name}</button>)}
         <a className="secondary" href="/history">Historical expenses</a>

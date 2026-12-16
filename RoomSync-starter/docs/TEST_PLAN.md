@@ -180,9 +180,69 @@ resolve/new-linked/withdraw test. Discussion rows never enter the financial SUM.
 - Any approved correction or reversal preserves originals and adds linked history.
 - Dispute and voting preserve individual dissent, restrict sensitive reads, and
   apply approved eligibility, timing, and balance rules.
-- Reminders require consent and avoid duplicate notices.
+- Reminders honor notification preferences and avoid duplicate notices. The
+  delegated private in-app MVP defaults collection on with an explicit opt-out;
+  external delivery remains outside scope.
 - Exit is immediate and protects relevant history without exposing unrelated
   future activity.
+
+These formerly future goals are now exercised by the integrated cases below;
+general correction/reversal, real payment providers and external delivery remain
+outside the local MVP.
+
+## Slice 3 proposal and redistribution acceptance
+
+| ID | Scenario | Expected outcome / evidence |
+| --- | --- | --- |
+| P01 | Alex owes Sam $7 after $18 confirmed; propose Alex -$5, Casey/Jordan +$2.50 each | Three/four yes locks group approval but changes no balance without both increased debtors' explicit consents and Alex's separate acceptance. Final prerequisite executes automatically: $2/$27.50/$27.50; group $57 unchanged, cash $18, waiver $0, Alex net redistribution -$5. `test_proposals.py`. |
+| P02 | Explicit YES with disclosed increase, ordinary YES, vote changes and early failure | Only disclosed affirmative consent records acceptance of the exact additional obligation. Ordinary YES grants no consent. Record vote revisions; final failure uses yes + not-yet-voted < required; final result rejects further votes. |
+| P03 | Creator/observer/outsider/anonymous/cross-Origin/forged member attempts commands | Only dispute debtor/recipient publishes; fixed electorate votes; only increased debtor consents; only dispute author accepts; only proposal author withdraws. Existing Session/Origin rules and access-before-replay remain. |
+| P04 | Waiver, dispute Resolve/Withdraw, refusal, proposal withdrawal or electorate exit | Unexecuted proposal becomes Superseded/Cancelled/Refused/Withdrawn as appropriate, without executing terms. Original votes and decisions remain. Executed adjustments cannot be undone by later exit/closure. |
+| P05 | Final votes or prerequisites race/retry; inject execution audit failure | One adjustment/event only. Same key replays original result even after completion. Parent/lines, vote/consent/acceptance, event, audit and retry result roll back atomically on failure. |
+| P06 | Receipt or exit competes with execution in both deterministic lock orders | Latest Group/Share lock state governs. No negative balance or stale execution. Exit before final acceptance cancels; exit after execution preserves the adjustment/debt. `test_mvp_integrity.py`. |
+| P07 | New member/rejoin after proposal publication | Can view under active access, cannot vote or change original electorate/threshold. Rejoining never revives cancelled proposals. |
+| P08 | Invalid/duplicate/cross-scope/zero/fractional/boolean/excessive terms or changed balances | Reject invalid publication. Exact changes sum to zero within existing Expense/Recipient Shares. If latest balance prevents execution, cancel; do not resize terms. Original allocations/cash/waiver remain distinct. |
+| P09 | Read/export multiple threads/replies/votes plus cash, waiver and executed redistribution | Histories never participate in payment SUM. Cash stays $18 in the browser's $100/$3-waiver/$2-redistribution example; original $5 claim and both responses remain. `complete-mvp.spec.ts`. |
+
+## Slice 4 persistent reminder and extension acceptance
+
+| ID | Scenario | Expected outcome / evidence |
+| --- | --- | --- |
+| N01 | Default/set date; request later date; recipient approve/reject | Default seven days, aware timestamps. Only proper parties act. Approval atomically appends decision/date/audit and reschedules; rejection retains date/reason and permits another request. One pending request; financial fields unchanged. |
+| N02 | Due Share with Open dispute, pending report/extension, opt-out, exit or zero balance | No collection delivery; whole-Share conservative suppression. New proposals' vote/consent reminders remain separate. `test_reminders_and_exit.py`. |
+| N03 | Run persistent worker, restart/retry, two workers, rolling 24-hour boundary | One immutable delivery per eligible slot/action and no second within 24 hours. Existing jobs survive, catch up once, and deactivate completed proposal actions. Page GETs create no delivery. |
+| N04 | Complete vote/consent/acceptance or end proposal | Corresponding pending action disappears and its reminders stop. Newly joined users get no old voting authority/actions. No expiry, penalty or assumed consent. |
+| N05 | Inject date/extension audit failure or notification insertion failure | Date/decision/index/job/audit/retry changes roll back together. Failed delivery leaves the due job recoverable; retry yields one notice. |
+| N06 | Open private inbox and its expense link in browser | Only owner reads/marks it. Correct group/expense ID restores through refresh; former parties use /history. Actual worker delivers before inbox read. Extension approval remains visible with unchanged $7. `complete-mvp.spec.ts`. |
+
+## Slice 5 exit, history and JSON acceptance
+
+| ID | Scenario | Expected outcome / evidence |
+| --- | --- | --- |
+| E01 | Exit with unpaid/pending/disputed money, including creator | Immediate departure with immutable event; no reassignment/payment/waiver. Other active members receive private membership notice. Exact retry creates no second departure. |
+| E02 | Former direct participant versus former uninvolved observer | Direct pre-exit Expense remains available in history, including relevant later settlements/discussion. Nonparticipated old bills, current roster/group page and unrelated new bills are denied in lists, detail, activity, deep links and export. |
+| E03 | Historical payer/recipient attempts settlement or new group commands | Original report/confirm/reject/waiver and extension roles remain. Existing Open thread can respond/close; new disputes/proposals/votes/expenses require active membership. No creator bypass. |
+| E04 | Rejoin without invitation, stale acceptance, current invitation and creator re-invitation | Direct join after exit fails. Rejoin requires current immutable invitation ID; missing/old ID fails without reactivation. Authorized acceptance restores same identity/Share IDs/allocations and current-member visibility. Only active creator invites generally; active members may re-invite original creator. No implicit successor. |
+| E05 | Fixed voter exits during approved-but-unexecuted proposal; inject failure | Cancellation and departure commit together, preserving votes/consent; injected failure preserves original membership and active proposal. Both lock orders with execution are tested. |
+| E06 | Download per-Expense/history JSON | Authorized balances, original claims/allocations and financial/proposal/date history present; no credentials, Sessions, retry records, payment links or unrelated bill IDs. Browser download is parsed/asserted. |
+| E07 | Migrate genuine 001 and 005 databases and rerun migration | Original IDs/facts, closed/open threads, responses, waivers, cash, pending reports and cached keys remain. No fake historical membership/notifications created. `test_slice_two.py`, `test_dispute_lifecycle.py`, `test_mvp_integrity.py`. |
+
+## Integrated browser and local acceptance
+
+`frontend/tests/complete-mvp.spec.ts` drives the four-account waiver/lifecycle/
+proposal flow, actual reminder delivery and date approval, historical settlement,
+JSON download, actual mock-link return to authorized former-member history,
+lost final-consent recovery, and a delayed Expense save that must
+not wipe the next draft. Existing Slice 1-3 tests continue to cover navigation,
+same-named bills, mobile 390 x 844 layout, payment return and draft preservation.
+
+Use [DEMO_WALKTHROUGH](DEMO_WALKTHROUGH.md) for one exact owner sequence. The
+default dates/history/notification policies are delegated assumptions documented
+in PRD. All automated data is synthetic and schemas belong to dedicated test
+databases ending in `_test`. Run backend and browser suites sequentially when
+sharing a test database; concurrent suites should use different dedicated test
+databases because cleanup tests assert the complete namespace set. Never weaken
+cleanup assertions or use development data to avoid that test-environment race.
 
 ## Definition of Done
 

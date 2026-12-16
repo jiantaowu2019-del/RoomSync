@@ -77,6 +77,10 @@ export function expenseAddress(groupId: number | null, expenseId: number) {
   return (groupId === null ? "/history" : `/groups/${groupId}`) + `?expense=${expenseId}`;
 }
 
+export function visibleExpenseAddress(expense: Expense) {
+  return expenseAddress(expense.viewer_active ? expense.group_id : null, expense.id);
+}
+
 export async function readJumpExpense(jump: PaymentJump) {
   const expense = await api<Expense>("/expenses/" + jump.expenseId);
   const share = expense.shares.find(share => share.id === jump.shareId);

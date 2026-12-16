@@ -17,6 +17,8 @@ export function ExpenseForm({ members, payer, busy, save }: {
   const [selected, setSelected] = useState([payer.id]);
   const [amount, setAmount] = useState("");
   const [policy, setPolicy] = useState<RemainderPolicy>("PAYER");
+  const [submitting, setSubmitting] = useState(false);
+  const blocked = busy || submitting;
   const participants = members.filter(member => selected.includes(member.id)).sort((a, b) =>
     Number(b.id === payer.id) - Number(a.id === payer.id) || a.id - b.id);
   const count = participants.length;
@@ -28,10 +30,11 @@ export function ExpenseForm({ members, payer, busy, save }: {
 
   async function submitExpense(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (!canPreview) return;
+    if (!canPreview || blocked) return;
     const form = event.currentTarget;
     const description = String(new FormData(form).get("description")).trim();
-    if (await save({
+    setSubmitting(true);
+    try { if (await save({
       description, total_minor: total,
       participant_ids: participants.map(member => member.id).sort((a, b) => a - b),
       remainder_policy: effectivePolicy,
@@ -40,16 +43,16 @@ export function ExpenseForm({ members, payer, busy, save }: {
       setAmount("");
       setSelected([payer.id]);
       setPolicy("PAYER");
-    }
+    } } finally { setSubmitting(false); }
   }
 
   return <section className="panel">
     <h2 id="new-expense-heading" tabIndex={-1}>New expense</h2>
     <form onSubmit={submitExpense}>
-      <label>Description<input name="description" placeholder="Groceries" required maxLength={160} /></label>
+      <label>Description<input name="description" placeholder="Groceries" required maxLength={160} disabled={blocked} /></label>
       <label>Total (USD)<input name="total" inputMode="decimal" placeholder="0.00" required maxLength={20}
-        value={amount} onChange={event => setAmount(event.currentTarget.value)} /></label>
-      <fieldset disabled={busy}>
+        value={amount} disabled={blocked} onChange={event => setAmount(event.currentTarget.value)} /></label>
+      <fieldset disabled={blocked}>
         <legend>Participants</legend>
         <button className="quiet" type="button" onClick={() => setSelected(members.map(member => member.id))}>
           Select all group members
@@ -64,7 +67,7 @@ export function ExpenseForm({ members, payer, busy, save }: {
         </label>)}
         <p aria-live="polite">{count} selected · At least 2 people, including the payer.</p>
       </fieldset>
-      {remainder > 0 && <fieldset disabled={busy}>
+      {remainder > 0 && <fieldset disabled={blocked}>
         <legend>Remainder</legend>
         <label className="choice"><input type="radio" name="remainder" checked={policy === "PAYER"}
           onChange={() => setPolicy("PAYER")} /> Payer covers remainder</label>
@@ -79,7 +82,7 @@ export function ExpenseForm({ members, payer, busy, save }: {
         })}</ul>
       </section>}
       {amount !== "" && total === null && <p>Enter a positive USD amount with up to two decimal places.</p>}
-      <button disabled={busy || !canPreview}>Add expense</button>
+      <button disabled={blocked || !canPreview}>Add expense</button>
     </form>
   </section>;
 }

@@ -39,6 +39,12 @@ def authorize_response(cur, dispute_id, actor_id):
 def create_dispute(cur, share, actor_id, amount_minor, reason):
     # The same Share lock serializes creation with receipt confirmation.
     balance = ledger.locked_balance(cur, share["id"])
+    authorize_creation(cur, share["id"], actor_id)
+    cur.execute("SELECT group_id FROM expenses WHERE id=%s", (share["expense_id"],))
+    group_id = cur.fetchone()["group_id"]
+    if group_id is not None:
+        from .proposals import require_member
+        require_member(cur, group_id, actor_id)
     cur.execute("SELECT 1 FROM open_disputes WHERE share_id = %s", (share["id"],))
     if cur.fetchone():
         raise HTTPException(409, "This share already has an Open dispute.")
@@ -64,6 +70,7 @@ def create_dispute(cur, share, actor_id, amount_minor, reason):
 
 def add_response(cur, dispute, actor_id, body):
     ledger.locked_balance(cur, dispute["share_id"])
+    authorize_response(cur, dispute["id"], actor_id)
     require_open(cur, dispute["id"])
     cur.execute("""
         INSERT INTO dispute_responses (dispute_id, author_id, body)
@@ -93,8 +100,11 @@ def outcome_snapshot(share, thread):
     return {
         "amount_minor": share["amount_minor"], "confirmed_minor": share["confirmed_minor"],
         "waived_minor": share["waived_minor"], "outstanding_minor": share["outstanding_minor"],
+        "redistributed_minor": share.get("redistributed_minor", 0),
         "last_response_id": max((r["id"] for r in thread["responses"]), default=None),
         "last_waiver_id": max((w["id"] for w in share["waivers"]), default=None),
+        "last_redistribution_id": max((r["id"] for r in share.get("redistributions", [])), default=None),
+        "proposal_revision": share.get("proposal_revision", []),
         "payments": [[p["id"], p["status"]] for p in sorted(share["payments"], key=lambda p: p["id"])],
     }
 
@@ -105,11 +115,22 @@ def outcome_revision(snapshot):
 
 def close_dispute(cur, dispute, actor_id, kind, expected_revision=None):
     balance = ledger.locked_balance(cur, dispute["share_id"])
+    authorize_closure(cur, dispute["id"], actor_id)
     require_open(cur, dispute["id"])
     cur.execute("SELECT id FROM dispute_responses WHERE dispute_id = %s ORDER BY id DESC LIMIT 1", (dispute["id"],))
     responses = cur.fetchall()
-    cur.execute("SELECT adjustment_id AS id FROM share_adjustments WHERE share_id = %s ORDER BY adjustment_id DESC LIMIT 1", (dispute["share_id"],))
+    cur.execute("""SELECT a.id FROM share_adjustments l JOIN financial_adjustments a ON a.id=l.adjustment_id
+                   WHERE l.share_id=%s AND a.kind='WAIVER' ORDER BY a.id DESC LIMIT 1""", (dispute["share_id"],))
     balance["waivers"] = cur.fetchall()
+    cur.execute("""SELECT a.id FROM share_adjustments l JOIN financial_adjustments a ON a.id=l.adjustment_id
+                   WHERE l.share_id=%s AND a.kind='REDISTRIBUTION' ORDER BY a.id DESC LIMIT 1""", (dispute["share_id"],))
+    balance["redistributions"] = cur.fetchall()
+    cur.execute("""SELECT p.id,(SELECT max(id) FROM proposal_votes WHERE proposal_id=p.id) AS vote,
+                   (SELECT max(id) FROM proposal_consents WHERE proposal_id=p.id) AS consent,
+                   (SELECT max(id) FROM proposal_events WHERE proposal_id=p.id) AS event,
+                   (SELECT accepted FROM proposal_acceptances WHERE proposal_id=p.id) AS acceptance
+                   FROM proposals p JOIN disputes d ON d.id=p.dispute_id WHERE d.share_id=%s ORDER BY p.id""", (dispute["share_id"],))
+    balance["proposal_revision"] = [[p[k] for k in ("id","vote","consent","event","acceptance")] for p in cur.fetchall()]
     cur.execute("""
         SELECT p.id, COALESCE(d.kind, 'REPORTED') AS status FROM payments p
         LEFT JOIN payment_decisions d ON d.payment_id = p.id WHERE p.share_id = %s ORDER BY p.id
@@ -118,6 +139,8 @@ def close_dispute(cur, dispute, actor_id, kind, expected_revision=None):
     snapshot = outcome_snapshot(balance, {"responses": responses})
     if kind == "RESOLVED" and expected_revision != outcome_revision(snapshot):
         raise HTTPException(409, "The recorded outcome changed. Refresh and review it before resolving.")
+    from .proposals import cancel_for_dispute
+    cancel_for_dispute(cur, dispute["id"], actor_id)
     cur.execute("""
         INSERT INTO dispute_lifecycle_events (dispute_id, actor_id, kind, outcome)
         VALUES (%s, %s, %s, %s) RETURNING id

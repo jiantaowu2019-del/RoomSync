@@ -2,6 +2,11 @@
 
 Approved scope recorded in the owner’s Design Review. The PRD remains the product baseline.
 
+The owner subsequently authorized the complete local five-slice MVP. Current
+integrated sections below supersede earlier future-work statements about
+proposals, reminders and exit. Operational assumptions are explicitly recorded
+in PRD and ENGINEERING_PROGRESS; no additional framework or service is introduced.
+
 The Slice 1 sections preserve the original baseline; the Slice 2B section below
 supersedes its full-balance-only report restriction for all unsettled shares.
 The recipient waiver section supersedes the receipt-only balance formula with
@@ -487,18 +492,161 @@ $18/$3. Alex can open another linked claim up to $4, then withdraw it. All origi
 claims, replies, waivers and both closing events remain visible. This does not
 claim voting or redistribution is implemented.
 
-### Future integration boundary
+### Proposal integration
 
-When proposals exist, Resolve or Withdraw must atomically cancel associated
-unexecuted proposals and preserve all terms, votes and consents. Add that work to
-the same locked lifecycle transaction, coordinating any additional proposal locks
-then required. Already executed adjustments are unaffected. No speculative
-proposal tables, APIs, cancellation jobs or reminder strategy are added now.
+The integrated implementation below cancels associated unexecuted proposals in
+the same Resolve/Withdraw transaction, preserving all terms, votes and consents.
+The Group lock coordinates with proposal execution and membership exit. Executed
+adjustments remain unaffected.
 
 ## Deferred
 
-T10's full correction workflow, amendments, cancellation, confirmed payment
-reversal, dispute proposals, voting, reminder policies,
-multi-expense balance aggregation, and additional split types remain outside
-the delivered Slice 3 features. Proposals, voting and required consent remain
-future Slice 3 work; due dates/reminders and exit remain Slices 4 and 5.
+T10's general correction workflow, original-expense amendment/deletion, confirmed
+payment reversal, refunds, real payment providers, external notification channels,
+cross-expense aggregation and additional split types remain outside the MVP.
+The delivered lifecycle/waiver/proposal/date/history operations do not implement
+those broader policies.
+
+## Integrated Slice 3: proposals and exact financial adjustments
+
+Migration 006 adds immutable `proposals`, `proposal_terms`,
+`proposal_electorate`, `proposal_votes`, `proposal_consents`,
+`proposal_acceptances` and `proposal_events`. Protected `active_proposals` is
+only a current-state index, keyed by Dispute. Original financial records are
+not rewritten. Terms contain signed nonzero cents, publication balances and
+existing Share IDs within the same Expense/Recipient; they sum to zero.
+
+`proposals.publish` validates party, active membership, Open thread, current
+balances and one-active constraint. It freezes electorate and floor(N/2)+1.
+Only latest votes count; approval is immediate at threshold, failure at
+yes + not-yet-voted < required. Final vote results lock. No expiry exists.
+`vote`, `consent` and `accept` append distinct facts. Explicit YES may also
+consent only to a disclosed exact increase. Refusal ends the original proposal.
+Only the original dispute debtor records author acceptance. There is no extra
+recipient veto, and execution itself does not close the dispute.
+
+Every command calls `evaluate`. Once all prerequisites exist, it locks affected
+Shares in ID order and validates exact changes against latest balances. It
+appends one `REDISTRIBUTION` parent/lines and EXECUTED event immediately. Invalid
+latest balances cancel the proposal; no resizing or partial execution. Unique
+proposal adjustment and terminal-event constraints prevent duplicate execution.
+Deferred database checks enforce balanced lines, same recipient and exact
+immutable terms. Waivers still require one negative line.
+
+`share_balances` independently aggregates cash and adjustment histories:
+remaining = original + net redistribution - confirmed cash - waiver. Waiver
+history filters WAIVER; redistribution history is separate. Neither history joins
+raw discussions or votes into SUM. The executor stored as `authorized_by` on a
+redistribution is the actor of the final prerequisite command; authority derives
+from all recorded approvals/consents, not unilateral authority of that actor.
+
+### Coordination and replay
+
+`coordination.lock_group` precedes Share locks in group writes. Locks use
+FOR NO KEY UPDATE: they serialize competing writers while permitting FK key
+references to immutable identities. Legacy writes use their Share lock. New
+operations recheck roles/access after locking; route authorization still occurs
+before idempotency replay. Cached success bypasses only new-state validation.
+Pydantic JSON-mode serialization includes aware dates in fingerprints and
+preserves the previous representation of primitive-only requests.
+
+Waiver supersedes active proposals affecting its Share. Resolve/Withdraw cancel
+the thread's unexecuted proposal; eligible-voter exit cancels unexecuted proposals
+in the same group transaction. Executed adjustments remain untouched. Resolve
+revision now includes redistribution and proposal/decision revisions as well as
+cash, waiver and responses, preventing acceptance of unseen outcome changes.
+
+API: POST `/api/disputes/{id}/proposals`, and POST
+`/api/proposals/{id}/votes|consents|acceptance|withdraw`. Detail includes full
+authorized proposal history. `ProposalsPanel` discloses exact increases/recipient,
+vote result, consent and author decision separately. `ActionForm` preserves
+account/resource-scoped fields and exact uncertain payload/key across reload,
+even after execution. Known success clears recovery state before detail refresh.
+
+## Slice 4: due dates, extensions and private persistent delivery
+
+Migration 007 adds immutable `share_due_events`, `extension_requests`,
+`extension_decisions`, `notifications` and `notification_reads`;
+protected `pending_extensions` enforces one undecided request per Share.
+`share_schedules` uses latest date event or original posting + seven days.
+Only recipient sets a date or decides; only debtor requests an extension to a
+later future date. Decision/date/audit/idempotency and job rescheduling commit
+together. Rejection preserves dates. Neither route changes financial state.
+
+POST `/api/shares/{id}/due-date|extensions`,
+`/api/extensions/{id}/decision`, `/api/reminder-preferences`,
+`/api/notifications/{id}/read`; GET `/api/notifications`. All commands use existing
+Session, Origin, strict payload, role and idempotency checks. Notifications/read
+receipts are private and are unrelated to cash receipt confirmation.
+
+`reminder_jobs` stores action identity, target, next run and active projection.
+`ensure_jobs` reconciles persistent collection jobs with positive balances,
+membership and preferences; proposal electorate/terms encode durable pending
+actions. Completed proposal actions disable their jobs. Immutable delivery
+records carry a unique job/scheduled-slot pair. `run_due` discovers candidates;
+each `deliver_one` uses its own Group/Share -> job lock transaction and rechecks
+current eligibility and rolling 24-hour delivery history. Multiple workers/retries
+cannot duplicate a notification or deliver stale terms after extension/exit.
+
+Collection pauses for the whole Share during Open dispute, pending report or
+extension, and while debtor is absent. Zero balance and opt-out deactivate
+collection jobs; a later eligible balance/rejoin can reactivate them. Voting,
+consent and author acceptance reminders are separate, each at most once per
+24 hours. Dates, preferences and notifications never modify money.
+
+The FastAPI lifespan runs a standard-library asyncio task, offloading psycopg2
+work to a thread every 30 seconds; shutdown stops it before resource teardown.
+Settings.from_env enables it by default. Explicit test settings disable it except
+the browser server, which runs the same worker every second to verify delivery.
+`python -m roomsync.reminders --once` is a local one-pass alternative; without
+--once it watches. No external provider, queue or always-on service is needed.
+The app/CLI must run for delivery; persistent jobs survive restarts and coalesce
+missed intervals into one eligible delivery. Inbox GETs only read state.
+
+## Slice 5: immediate exit, scoped history, rejoin and JSON
+
+Migration 008 adds immutable `membership_events` and a `left` membership
+projection. Existing active memberships are preserved without invented past
+events. `groups.exit_group` locks the group, cancels relevant unexecuted proposals,
+records EXITED, changes current status and privately notifies remaining active
+members in one transaction. Unpaid/pending/disputed money never blocks exit.
+POST `/api/groups/{id}/exit` has safe replay after departure; fresh repeat is a
+state conflict. No financial fact is reassigned, cancelled or deleted.
+
+`expense_viewers` UNIONs active group visibility, original private legacy
+participants and direct allocations on pre-exit group expenses. UNION deduplicates
+rejoined participants. Former observers lose unrelated old records; future
+expenses cannot include absent members. Group roster/page requires active
+membership, while `/history?expense=<id>` restores authorized old group records.
+GET `/api/expenses` lists legacy plus directly involved absent-member history;
+group list endpoints remain active-member-only. Detail, audit, proposals and
+exports use the same resource view.
+
+Original historical financial parties keep report/confirm/reject/waiver and
+extension rights and can respond to/close existing Open threads. New group
+expenses, disputes, proposals and votes require active membership. Rejoining
+needs a new invitation and acceptance; direct join after leaving is denied.
+An active creator controls invitations; active members may re-invite the departed
+original creator only. No successor is assigned. No-active-member recovery is
+deferred. Rejoin restores established active-member visibility, not copied facts.
+
+Group listings include the current `invitation_id`, sourced from immutable
+INVITED events. The UI submits it to `/api/groups/{id}/join`; rejoin requires the
+current ID under the Group lock, so replaying an older acceptance cannot rejoin
+after exit/re-invitation. Existing first-time joins may omit it for compatibility,
+including pre-upgrade pending invitations; active-member retries append nothing.
+
+GET `/api/expenses/{id}/export` and `/api/history/export` return versioned JSON
+under a read-only repeatable snapshot. Include authorized financial, discussion,
+proposal and date history; omit payment URLs, Session/credential and retry data.
+No account deletion or export of unrelated group records exists. UI history,
+notification links and API access checks share this scope.
+
+See [DEMO_WALKTHROUGH](DEMO_WALKTHROUGH.md) for one integrated owner acceptance
+path and [ENGINEERING_PROGRESS](ENGINEERING_PROGRESS.md) for slice-indexed changes.
+
+Payment-return recovery keeps the original group/Expense/Share identity and retry
+key, then uses the latest authorized Expense detail to choose the destination.
+An active viewer returns to /groups/<id>?expense=<id>; a departed direct party
+returns to /history?expense=<id>. Navigation never changes report permissions or
+creates a report without explicit confirmation.

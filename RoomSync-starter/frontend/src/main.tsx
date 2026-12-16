@@ -12,6 +12,10 @@ import { submitStatement, type StatementDraft } from "./statementDraft";
 import { WaiverForm, type SaveWaiver } from "./WaiverForm";
 import { submitWaiver, type WaiverDraft } from "./waiverDraft";
 import { submitClosure, type ClosureDraft } from "./disputeLifecycle";
+import { ActionForm, submitCommand, type SaveCommand } from "./ActionForm";
+import { ProposalsPanel } from "./ProposalsPanel";
+import { DuePanel } from "./DuePanel";
+import { NotificationsPage } from "./NotificationsPage";
 import "./styles.css";
 
 const activity: Record<string, string> = {
@@ -95,7 +99,7 @@ function Ledger({ session, groupId, onLogout }: {
     const nextId = id ?? expenses[0]?.id;
     const expense = nextId === undefined ? null : await api<Expense>("/expenses/" + nextId, { signal });
     if (signal?.aborted) return;
-    if (expense && expense.group_id !== groupId) throw new ApiError(404, "Expense not found in this ledger.");
+    if (expense && (groupId === null ? !expenses.some(row => row.id === expense.id) : expense.group_id !== groupId)) throw new ApiError(404, "Expense not found in this ledger.");
     if (expense) {
       const address = new URL(window.location.href);
       if (address.searchParams.get("expense") !== String(expense.id)) {
@@ -251,6 +255,16 @@ function Ledger({ session, groupId, onLogout }: {
     });
   }
 
+  const saveCommand: SaveCommand = (path, draft) => run(async () => {
+    await submitCommand(session.viewer.id, path, draft);
+    if (path.endsWith("/exit")) { window.location.assign("/"); return; }
+    try { await openLedger(selectedId); }
+    catch (error) {
+      handleReadError(error);
+      setNotice("Action recorded. Refresh to see its latest state; do not submit it again.");
+    }
+  });
+
   return <>
     <a className="back-link" href="/">Back to groups</a>
     <div className="page-heading">
@@ -274,11 +288,16 @@ function Ledger({ session, groupId, onLogout }: {
     </div>
     {error && <p className="error" role="alert">{error}</p>}
     {notice && <p role="status">{notice}</p>}
+    {groupId !== null && <ActionForm actorId={session.viewer.id} path={`/groups/${groupId}/exit`} available={group !== null}
+      busy={busy} save={saveCommand} label="Exit group" build={() => ({})}
+      confirmation="Exit immediately? Your outstanding debts and directly involved history remain. Any unexecuted proposal whose electorate includes you will be cancelled. You need a new invitation to rejoin." />}
+    {groupId === null && <a className="secondary" href="/api/history/export" download>Export history JSON</a>}
     {!available && !error && <p>Loading expenses…</p>}
     {available && <div className="workspace">
       <aside>
-        {group?.creator_id === session.viewer.id && <section className="panel">
+        {group?.can_invite && <section className="panel">
           <h2>Invite a member</h2>
+          {!group.creator_active && <p>The creator has left. Active members may invite the original creator back; other invitations require the active creator.</p>}
           <form onSubmit={invite}>
             <label>Invite username<input name="username" required maxLength={64} /></label>
             <button disabled={busy}>Send invitation</button>
@@ -291,7 +310,7 @@ function Ledger({ session, groupId, onLogout }: {
           {rows.map(row => <button type="button" key={row.id} className="expense-item"
             aria-current={selected?.id === row.id ? "true" : undefined} disabled={busy}
             onClick={() => void run(() => openLedger(row.id))}>
-            <span>{row.description}<small>Paid by {row.original_payer}</small></span>
+            <span>{row.description}<small>Paid by {row.original_payer}{row.group_name ? ` · ${row.group_name}` : ""}</small></span>
             <span>{money(row.total_minor)}{badge(row.status)}</span>
           </button>)}
         </section>
@@ -299,6 +318,8 @@ function Ledger({ session, groupId, onLogout }: {
       <div>
         {selected ? <section className="panel detail">
           <div className="row title"><h2>{selected.description}</h2>{badge(selected.status)}</div>
+          <a href={`/api/expenses/${selected.id}/export`} download>Export expense JSON</a>
+          {selected.group_id !== null && !selected.viewer_active && <p>You are viewing directly involved pre-exit history. Original settlement roles remain; new group actions require an accepted invitation.</p>}
           <dl className="expense-summary">
             <div><dt>Paid by</dt><dd>{selected.original_payer}</dd></div>
             <div><dt>Total paid</dt><dd>{money(selected.total_minor)}</dd></div>
@@ -319,7 +340,8 @@ function Ledger({ session, groupId, onLogout }: {
           {selected.shares.map(share => <ShareView key={share.id} share={share}
             actorId={session.viewer.id} expense={selected} report={submitReport}
             payer={share.debtor_id === session.viewer.id} recipient={share.recipient_id === session.viewer.id}
-            groupVisible={selected.group_id !== null} busy={busy} update={updatePayment} saveStatement={saveStatement} saveWaiver={saveWaiver} closeDispute={closeDispute} />)}
+            groupVisible={selected.group_id !== null} busy={busy} update={updatePayment} saveStatement={saveStatement} saveWaiver={saveWaiver} closeDispute={closeDispute} saveCommand={saveCommand} />)}
+          <ProposalsPanel expense={selected} actorId={session.viewer.id} busy={busy} save={saveCommand} />
           <div className="activity">
             <h3>Activity</h3>
             <ol>{selected.audit.map(event => <li key={event.id}>
@@ -335,19 +357,25 @@ function Ledger({ session, groupId, onLogout }: {
 
 type Mutate = (path: string, body: object) => Promise<void>;
 
-function ShareView({ share, payer, recipient, groupVisible, busy, update, actorId, expense, report, saveStatement, saveWaiver, closeDispute }: {
+function ShareView({ share, payer, recipient, groupVisible, busy, update, actorId, expense, report, saveStatement, saveWaiver, closeDispute, saveCommand }: {
   share: Share; payer: boolean; recipient: boolean; groupVisible: boolean; busy: boolean; update: Mutate;
   actorId: number; expense: Expense; report: (shareId: number, draft: PaymentDraft) => Promise<boolean>;
   saveStatement: SaveStatement;
   saveWaiver: SaveWaiver;
   closeDispute: (disputeId: number, draft: ClosureDraft) => Promise<boolean>;
+  saveCommand: SaveCommand;
 }) {
-  const progress = share.outstanding_minor === 0 ? "SETTLED" : share.confirmed_minor + share.waived_minor > 0 ? "PARTIALLY_SETTLED" : "UNPAID";
+  const progress = share.outstanding_minor === 0 ? "SETTLED" : share.confirmed_minor + share.waived_minor > 0 || share.outstanding_minor < share.amount_minor ? "PARTIALLY_SETTLED" : "UNPAID";
   return <section className="share" aria-label={`${share.debtor}'s share`}>
     <div className="row"><h3>{share.debtor} → {share.recipient}</h3>{badge(progress)}</div>
     {share.payment_pending && badge("PAYMENT_REPORTED")}
     <p>Original share: {money(share.amount_minor)} · Confirmed cash: {money(share.confirmed_minor)}</p>
     <p>Waiver: {money(share.waived_minor)}</p>
+    <p>Redistribution: {share.redistributed_minor < 0 ? "−" : share.redistributed_minor > 0 ? "+" : ""}{money(Math.abs(share.redistributed_minor))}</p>
+    {share.redistributions.length > 0 && <details><summary>Redistribution history</summary><ol>{share.redistributions.map(a => <li key={a.id}>
+      Proposal #{a.proposal_id}: {a.delta_minor < 0 ? "−" : "+"}{money(Math.abs(a.delta_minor))}, recorded by {a.actor}. {a.reason}
+      <time>{new Date(a.created_at).toLocaleString()}</time>
+    </li>)}</ol></details>}
     {share.payment_pending && <p>Awaiting confirmation: {money(share.pending_minor)}</p>}
     <p>Remaining: {money(share.outstanding_minor)}</p>
     {payer && <PaymentReportForm key={`${share.id}:${share.outstanding_minor}:${share.payment_pending}`}
@@ -372,6 +400,7 @@ function ShareView({ share, payer, recipient, groupVisible, busy, update, actorI
         : <p>Waiting for {share.recipient} to confirm receipt.</p>)}
     </div>)}
     <DisputePanel actorId={actorId} share={share} groupVisible={groupVisible} busy={busy} save={saveStatement} close={closeDispute} />
+    <DuePanel share={share} actorId={actorId} busy={busy} save={saveCommand} />
   </section>;
 }
 
@@ -417,12 +446,13 @@ function App() {
     });
   }, []);
   return <>
-    <header className="masthead"><div><span className="mark" aria-hidden="true">R</span>RoomSync</div></header>
+    <header className="masthead"><div><span className="mark" aria-hidden="true">R</span>RoomSync{session && <a className="inbox-link" href="/notifications">Notifications</a>}</div></header>
     <main>
       {error && <p className="error" role="alert">{error}</p>}
       {session === undefined ? <p>Loading RoomSync…</p> : session
         ? path === "/"
           ? <GroupHome session={session} onLogout={logout} />
+          : path === "/notifications" ? <NotificationsPage session={session} onLogout={logout} />
           : isGroup || path === "/history"
             ? <Ledger session={session} groupId={groupId} onLogout={logout} />
             : <><h1>Page not found</h1><a className="back-link" href="/">Back to groups</a></>

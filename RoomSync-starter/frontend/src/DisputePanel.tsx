@@ -61,7 +61,7 @@ function TerminalActions({ actorId, share, thread, busy, close }: {
       `${kind === "resolve" ? "Accept the current recorded outcome and resolve" : "Withdraw"} dispute #${thread.id}?\n` +
       `Claim: ${money(thread.claimed_minor)}\nConfirmed cash: ${money(share.confirmed_minor)}\n` +
       `Waiver: ${money(share.waived_minor)}\nRemaining: ${money(share.outstanding_minor)}\n` +
-      "This thread will become read-only and cannot reopen. This action does not change the balance.",
+      "This thread will become read-only and cannot reopen. Any unexecuted proposal will be cancelled. This action does not change the balance.",
     )) return;
     if (await close(thread.id, draft)) setPending(null);
     else setPending(readClosure(actorId, thread.id));
@@ -88,13 +88,13 @@ export function DisputePanel({ actorId, share, groupVisible, busy, save, close }
   if (share.disputes.length === 0 && !debtor) return null;
   return <section className="dispute-panel" aria-label={`${share.debtor}'s dispute`}>
     <h4>Dispute{latest ? " · " + statusLabel[active?.status ?? latest.status] : ""}</h4>
-    <p>{groupVisible ? "The full dispute and responses are visible to active group members."
+    <p>{groupVisible ? "The full dispute and responses are visible to active group members and directly involved former members."
       : "Only the original two participants can see this dispute."}</p>
     <p>Disputes and responses do not change the balance or stop payments.</p>
     {debtor && <>
       {!active && latest && share.outstanding_minor > 0 && <p>Open a new dispute linked to dispute #{latest.id}. Closed threads cannot reopen.</p>}
       <StatementForm key={`opening:${share.id}:${latest?.id ?? 0}`} actorId={actorId} path={`/shares/${share.id}/disputes`}
-        opening available={!active && share.outstanding_minor > 0} remaining={share.outstanding_minor} busy={busy} save={save} />
+        opening available={!active && share.can_open_dispute} remaining={share.outstanding_minor} busy={busy} save={save} />
     </>}
     {!active && share.outstanding_minor === 0 && <p>Settled shares cannot accept a new dispute.</p>}
     {share.disputes.length > 0 && <h5>Dispute history</h5>}
