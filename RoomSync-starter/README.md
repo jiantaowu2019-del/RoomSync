@@ -8,7 +8,7 @@ individually consented redistribution, due dates/extensions, persistent private
 in-app reminders, immediate exit, scoped historical settlement and JSON export.
 Original allocations, cash, waivers and redistribution remain distinct.
 
-Start with the [complete four-account walkthrough](docs/DEMO_WALKTHROUGH.md),
+Start with the [current product experience walkthrough](docs/PRODUCT_EXPERIENCE_DELIVERY.md),
 then use [ENGINEERING_PROGRESS](docs/ENGINEERING_PROGRESS.md) for slice-indexed
 technical choices, [CODE_REVIEW_MAP](docs/CODE_REVIEW_MAP.md) for concrete call
 chains and [TEST_PLAN](docs/TEST_PLAN.md) for automated acceptance coverage.
@@ -85,51 +85,48 @@ the accounts once. A subsequent setup run checks the existing credentials and
 reports a mismatch. If an old account was initialized with an example password,
 its new logins are blocked pending an authorized credential correction.
 
-## Manual acceptance for Slice 2
+## Current navigation and manual acceptance
 
-The home page lists groups and invitations. Clicking a group opens its own
-`/groups/<groupId>` address. Refreshing that page stays in the group.
-Use **Back to groups** or browser back to return to the list.
-**Historical expenses** opens `/history`.
+Home prioritizes invitations, personal actions and active groups. Groups is the
+household directory; Create group opens a dedicated form. A group opens at its
+refreshable `/groups/<id>` ledger. **Add expense** opens the composer; **People &
+settings** contains invitations, membership and the clearly separated exit action.
+Expense Overview leads to **You (Name)'s share** or another member's Share Detail;
+**Question this share / Review open issue** opens its Resolution workspace.
 
-1. As Alex, use **Create group**, then invite `sam`, `casey`, and `jordan`.
-   Accept in the other three profiles. In Alex's profile, the active roster
-   updates when returning to the page or within one 12-second refresh cycle
-   while it is visible.
-2. Enter a $120.00 expense. Check **Select all group members** and verify a
-   $30.00 preview for each member. Post and check the $90.00 outstanding total.
-3. As Sam, report $30.00 paid. The total stays at $90.00. On Alex's open expense,
-   wait for the report to appear or return to the page, then confirm Sam's
-   receipt. Verify Sam is Settled, Casey and Jordan each still
-   owe $30.00, and the expense is Open with $60.00 outstanding.
-4. Report and confirm Casey's and Jordan's shares. The final outstanding
-   total is $0.00 and the expense is Settled.
-5. Post another expense with Alex, Sam, and Casey selected. Jordan can read
-   the expense, report status, rejection reason, and activity. Jordan has no
-   payment actions. Use $120.03 with all four selected to compare the two
-   remainder previews and $0.01 to verify zero-cent allocations.
-6. Open **Historical expenses** as Alex or Sam to view earlier two-person
-   records and handle any pending reports. Casey and Jordan cannot read those
-   records.
-7. As Sam, post $101.01 with all four members and **Payer covers remainder**.
-   Verify Sam is listed under **Paid by**, **Total paid** is $101.01, the
-   **Amount per person** is $25.26 for Sam and $25.25 for each other
-   participant, and **Total outstanding** is $75.75. On another expense,
-   select only Casey alongside Sam. Alex can still view the saved expense.
-8. With a draft open, let another member report a payment. The draft's
-   description, amount, participant choices, and remainder policy should
-   survive the automatic update. On a 390 × 844 mobile viewport, use
-   **New expense** and **View expenses** next to the group name and check
-   that each shortcut scrolls to and focuses its section heading.
-9. From the home list, open one group, reload it, return to the list, and open
-   another. Check the title, expense list and invitations belong to that group.
-   In a non-member's browser, directly open its group address and check the
-   unavailable message and return link. Repeat at 390 × 844 with a long group
-   name to verify the title, return link and group shortcuts wrap clearly.
+Inbox has separate **To do** and **Updates** views. Tasks point to the exact
+permitted decision. History filters authorized records by group/private legacy
+scope. Per-expense export and **Export all your authorized history** are different
+scopes; the latter always downloads all authorized history, even in a filtered view.
 
-The mock payment link is optional for manual acceptance. Opening it or
-returning leaves the balance unchanged. The automated browser test intercepts
-the reserved mock host with a synthetic destination.
+Follow [the connected four-account acceptance](docs/PRODUCT_EXPERIENCE_DELIVERY.md)
+for onboarding, a $100 bill, partial settlement, extension/reminder, issue, waiver,
+independent vote/consent/author decisions, history/export and rejoin. It also maps
+every existing capability to its current screen and regression test. The earlier
+slice sections below describe business outcomes; use the current navigation above
+when a historical step mentions a same-page form, shortcut or Notifications.
+
+### Rebuild an existing Windows installation
+
+This experience update adds no migration or dependency. Stop only the existing
+RoomSync Uvicorn process with Ctrl+C in its terminal, keep your existing `.env`
+and database, and rebuild from the directory containing `compose.yaml`:
+
+```powershell
+npm.cmd --prefix frontend run build
+if ($LASTEXITCODE -ne 0) { throw 'Frontend build failed.' }
+Get-Content .env | ForEach-Object {
+  if ($_ -match '^([A-Z_]+)=(.*)$') {
+    Set-Item -Path "Env:$($Matches[1])" -Value $Matches[2]
+  }
+}
+.\.venv\Scripts\python.exe -m uvicorn roomsync.http:create_app --factory --host 127.0.0.1 --port 8000
+```
+
+Use a new PowerShell session if removing an older environment override. Open
+[RoomSync](http://127.0.0.1:8000). Do not reset accounts, delete volumes or rerun
+initial account provisioning solely for this frontend update. Refresh the page
+once after rebuilding; four independent browser profiles retain separate Sessions.
 
 ## Legacy Slice 1 checks
 

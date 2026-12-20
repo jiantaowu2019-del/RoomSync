@@ -6,7 +6,7 @@ async function login(page: Page, username: string) {
   await page.getByLabel("Username").fill(username);
   await page.getByLabel("Password").fill(`demo-${username}-test-123`);
   await page.getByRole("button", { name: "Sign in" }).click();
-  await expect(page.getByRole("heading", { name: "Shared expenses" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: /^Welcome back,/ })).toBeVisible();
 }
 
 test("two members settle an expense after rejecting an incorrect report", async ({ browser }) => {
@@ -25,12 +25,13 @@ test("two members settle an expense after rejecting an incorrect report", async 
     });
     expect(created.status()).toBe(201);
     const expenseId = (await created.json()).id;
-    await alex.getByRole("link", { name: "Historical expenses", exact: true }).click();
+    await alex.getByRole("link", { name: "History", exact: true }).click();
     await alex.locator(".expense-item").filter({ hasText: "Groceries" }).click();
     await expect(alex).toHaveURL(`${origin}/history?expense=${expenseId}`);
     await expect(alex.getByRole("heading", { name: "Groceries" })).toBeVisible();
     await expect(alex.getByRole("link", { name: "Go to payment" })).toHaveCount(0);
-    await sam.getByRole("link", { name: "Historical expenses", exact: true }).click();
+    await sam.getByRole("link", { name: "History", exact: true }).click();
+    await sam.locator(".expense-item").filter({hasText:"Groceries"}).click();
     await expect(sam.locator(".balance")).toContainText("$30.00");
     await viewShare(alex, "Sam");
     await viewShare(sam, "Sam");
@@ -52,7 +53,7 @@ test("two members settle an expense after rejecting an incorrect report", async 
     await expect(sam.getByText("Payment reported", { exact: true })).toHaveCount(0);
 
     await sam.getByRole("button", { name: "Report $30.00 paid" }).click();
-    await expect(sam.getByText("Waiting for Alex to confirm receipt.")).toBeVisible();
+    await expect(sam.getByText("Waiting for Alex to confirm receipt.",{exact:false})).toBeVisible();
     await expect(sam.locator(".balance")).toContainText("$30.00");
     await expect(sam.getByRole("link", { name: "Go to payment" })).toHaveCount(0);
     await expect(sam.getByText("Make payment outside RoomSync.", { exact: false })).toHaveCount(0);
@@ -62,13 +63,14 @@ test("two members settle an expense after rejecting an incorrect report", async 
     await alex.getByRole("button", { name: "Reject report" }).click();
     await alex.getByLabel("Rejection reason").fill("Incorrect payment reference");
     await alex.getByRole("button", { name: "Submit rejection" }).click();
+    await expect(alex.getByRole("button",{name:"Submit rejection",exact:true})).toHaveCount(0);
     await expect(alex.getByText("Reason: Incorrect payment reference")).toBeVisible();
     await expect(alex.locator(".balance")).toContainText("$30.00");
 
     await sam.getByRole("button", { name: "Refresh" }).click();
     await expect(sam.getByRole("link", { name: "Go to payment" })).toHaveAttribute("href", "https://pay.example.test/u/alex");
     await sam.getByRole("button", { name: "Report $30.00 paid" }).click();
-    await expect(sam.getByText("Waiting for Alex to confirm receipt.")).toBeVisible();
+    await expect(sam.getByText("Waiting for Alex to confirm receipt.",{exact:false})).toBeVisible();
     await alex.getByRole("button", { name: "Refresh" }).click();
     await alex.getByRole("button", { name: "Confirm $30.00 received" }).click();
     await expect(alex.locator(".balance")).toContainText("$0.00");

@@ -242,3 +242,31 @@ This is an interaction improvement across the delivered slices, not a new stage.
 - Base commit: 6b4e5b5 on codex/complete-mvp. This UX update remains uncommitted
   for owner review. No commit, push, deployment or development-server restart
   was performed. Git diff --check and integrity checks passed.
+
+## Complete product experience (2026-12-19, uncommitted)
+
+The owner authorized all five Auditor checkpoints as one integrated UX milestone.
+Baseline: `codex/complete-mvp`, `4a93d27519284ed8dbfb2fff96cda26376e228b4`.
+Shared shell/routes/styles, invitation-first Home, ledger-first Groups, dedicated
+composer, role-first Expense/Share/Resolution, exact-action Inbox and scoped
+History reuse the existing five-slice capabilities. New `presentation.py` is a
+bounded authorized read projection; it does not change command schemas, financial
+migrations, balance SQL, locks or access policy. Current foreground polling and
+exact unknown-result draft recovery remain. No new dependency is introduced.
+
+See [PRODUCT_EXPERIENCE_DELIVERY](PRODUCT_EXPERIENCE_DELIVERY.md) for capability
+coverage, matched evidence, the UI walkthrough and actual verification results.
+The prior same-page group form is superseded. AUD-001/002/003 have explicit
+browser regressions; developer verification is distinct from independent audit.
+No commit/push/deployment, live payment, development data, `.env` or Docker volume
+change belongs to this milestone. Screen-reader/real-user checks remain separate.
+
+Developer verification completed 2026-12-20: frontend typecheck/build passed;
+full backend 189 passed (4 Pydantic metadata warnings); routine browser suite
+48 passed, with one opt-in evidence case skipped and captured separately.
+The complete UI journey and all three AUD cases passed. Automated schemas are
+isolated from existing data. The host-suspended overnight run is excluded.
+
+The real checkout production build passed after source promotion. The explicit
+screenshot case passed and produced 32 matched before/after PNGs. Both temporary
+test databases had zero leftover automated schemas. No Git commit or push was made.

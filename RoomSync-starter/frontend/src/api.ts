@@ -53,7 +53,7 @@ export type Share = {
   can_open_dispute: boolean;
   due_at: string;
   due_history: { id: number; actor: string; due_at: string; reason: string; created_at: string }[];
-  extensions: { id: number; actor: string; reason: string; proposed_due_at: string; accepted: boolean | null; decision_reason: string | null; decided_by: string | null }[];
+  extensions: { id: number; actor: string; reason: string; proposed_due_at: string; accepted: boolean | null; decision_reason: string | null; decided_by: string | null; created_at: string; decided_at: string | null }[];
   waivers: { id: number; amount_minor: number; authorized_by_name: string; reason: string; created_at: string }[];
   pending_minor: number;
   payment_pending: boolean;
@@ -122,3 +122,12 @@ export function money(cents: number): string {
   const dollars = Math.floor(cents / 100);
   return "$" + dollars.toLocaleString("en-US") + "." + String(cents - dollars * 100).padStart(2, "0");
 }
+
+export type Task = { id: string | number; kind: string; label: string; href: string; expense_id: number; expense_name: string;
+  group_id: number | null; group_name: string | null; share_id: number; debtor: string; recipient: string;
+  amount_minor: number | null; proposal_id?: number; action: string };
+export type HomeData = { groups: Group[]; tasks: Task[]; unread_count: number; tasks_truncated: boolean };
+export type InboxData = { collection_enabled: boolean; pending_actions: Task[]; notifications: {
+  id: number; kind: string; body: string; href: string; read: boolean; created_at: string;
+  label: string; expense_name: string | null; group_name: string | null; expense_id: number | null; share_id: number | null; action: string | null;
+}[] };

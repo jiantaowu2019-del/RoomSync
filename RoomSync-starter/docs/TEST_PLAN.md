@@ -40,10 +40,10 @@ type check and run the browser test against the built page with both sessions.
 | S2-05 | Retry and race full-share writes | Re-run Slice 1 duplicate, concurrency and rollback regressions. Also check that group creation and grouped expense retries reuse the same IDs and audit records. |
 | S2-06 | Sam posts $101.01 in a group created by Alex | The form requires two people including the payer. With all four selected and Payer covers remainder, Sam pays $101.01 and is allocated $25.26. Each other member is allocated and owes $25.25. Display payer, total paid, per-person allocation, and $75.75 outstanding separately. With Sam and Casey selected, posting succeeds and Alex can read the result without an obligation. |
 | S2-07 | Update two open sessions | The acting session updates after accepting an invitation, reporting a payment, or confirming it. Other sessions update when the page regains focus or on the visible page's 12-second poll. A hidden page skips polling until visible again. The selected expense and the unsaved description, amount, participant choices, and remainder policy survive a background update. |
-| S2-08 | Use group shortcuts at 390 × 844 | The New expense and View expenses buttons are reachable near the group name. Each scrolls to and moves focus to the matching heading. Desktop group and settlement flows remain covered. |
+| S2-08 | Use group shortcuts at 390 × 844 | Add expense is reachable above the ledger and opens/focuses the dedicated composer. Expenses returns to the ledger with useful focus. Desktop group and settlement flows remain covered. |
 | S2-09 | Open and reload group pages | From the home list, open sss at /groups/<id>, reload, and confirm its title and expenses. Back to groups and browser back return to the home list. Opening ss shows only ss data, and expense posts and invitations target ss. Repeat direct navigation and login at a saved address. |
 | S2-10 | Open a group as an outsider or pending invitee | The app shell loads, the API denies access, and the page displays no private content with a Back to groups link. After acceptance, the member can read the group at the same address. API failures remain JSON responses. |
-| S2-11 | Inspect a long group name on desktop and 390 × 844 | The name wraps without overlapping shortcuts, account controls or the return link. Both shortcuts scroll and focus the corresponding group section. The home page has no group expense or invitation form. |
+| S2-11 | Inspect a long group name on desktop and 390 × 844 | The name wraps without overlapping shortcuts, account controls or the return link. Ledger/composer/People navigation is addressable and moves focus. Home has invitations and tasks, without group-specific expense forms. |
 
 Run the browser scenarios with four independent sessions and mock links.
 Retain the historical expense payment regression and the foreground update
@@ -269,3 +269,35 @@ Executable evidence: frontend/tests/resolution-workspace.spec.ts plus the update
 existing 38 browser cases. Existing payment, lifecycle, waiver, reminder, exit,
 export, mobile and draft assertions are retained and navigate through the new
 explicit entries. No fixture uses the development database or real links.
+
+## Complete product experience acceptance (2026-12-19)
+
+The owner-approved [Implementation Prompt](PRODUCT_EXPERIENCE_IMPLEMENTATION.md)
+supersedes earlier combined-page/scrolling UI instructions, not financial or
+privacy outcomes. Current capability/screens/tests and manual steps are in
+[PRODUCT_EXPERIENCE_DELIVERY](PRODUCT_EXPERIENCE_DELIVERY.md).
+
+| Case | Independent expected outcome | Coverage |
+| --- | --- | --- |
+| PX-01 | Invitation-first Home, directory/create, ledger-first group and scoped People settings; first valid bill | Connected all-UI four-session journey |
+| PX-02 | $100 total vs $75 payable; report $18 leaves $75 until confirmed, then $57; waiver $3 gives $54; pending annotation never a paid segment | Connected journey; matched fixture; existing settlement cases |
+| PX-03 | Share action leads; exact authoritative reconciliation/timeline retains report/confirm/reject and multiple partial payments | Slice 1/2B regressions and connected journey |
+| PX-04 | Independent votes, personal consent, author acceptance and execution; approved vote alone never changes debt; closed history remains | Complete MVP, Resolution, connected journey; proposal backend cases |
+| PX-05 | Current task vs read update independent; real exact IDs focus correct action on reload/Back; stale terminal and unavailable recovery | Projection backend cases; connected and accessibility cases |
+| PX-06 | Exit leads to filtered History; former direct rights and original IDs survive; unrelated bills hidden; exports labeled to actual all-authorized scope; current invitation rejoin | Existing exit/history/export cases; connected journey |
+| PX-07 / AUD-001 | $0.01 two-person expense: original payer only, nonpayer zero allocation has no due/Share and no payer label | `product-experience.spec.ts` AUD-001 |
+| PX-08 / AUD-002 | At $0 an Open issue/history remains but no new waiver; an uncertain original full waiver remains recoverable with one key | AUD-002 plus existing full waiver recovery |
+| PX-09 / AUD-003 | Changing amounts/reason/recipient/member/balance context invalidates review and preserves inputs; attempted payload/key remain exact after context change/reload | AUD-003 browser case and existing proposal replay backend coverage |
+| PX-10 | 320/390/768/1440 reflow, long labels, visible primary action/ledger, no page overflow; meaningful roles/names and text alternative to chart | `experience-accessibility.spec.ts`, group long-title case |
+| PX-11 | Keyboard group creation and form error; modal Cancel/Escape return focus; exact decision target and Back focus survive reload | Accessibility browser cases |
+| PX-12 | Deterministic before/after eight-screen desktop/mobile visual evidence; screenshot fixture never uses durable data | Explicit evidence capture, skipped by default |
+
+Test schema isolation and cleanup remain mandatory. Preserve all existing
+financial, privacy, migration, exact retry, concurrency and transaction assertions
+when changing selectors. The connected scenario uses product UI for its commands;
+API reads are assertions. The separate visual fixture is intentionally API-built.
+
+Target WCAG 2.2 AA: actual semantic colors/focus, keyboard, form names/errors,
+text alternatives and responsive behavior are tested. A live screen-reader smoke
+session and broad browser/real-user accessibility review remain unverified;
+passing these targeted tests is not a full conformance claim.

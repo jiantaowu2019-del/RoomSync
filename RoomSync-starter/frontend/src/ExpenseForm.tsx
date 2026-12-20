@@ -56,6 +56,7 @@ export function ExpenseForm({ members, payer, groupId, busy, save }: {
       participant_ids: participants.map(member => member.id).sort((a, b) => a - b),
       remainder_policy: effectivePolicy,
     })) {
+      sessionStorage.removeItem(storageKey);
       form.reset();
       setDescription("");
       setAmount("");
@@ -65,7 +66,7 @@ export function ExpenseForm({ members, payer, groupId, busy, save }: {
   }
 
   return <section className="panel">
-    <h2 id="new-expense-heading" tabIndex={-1}>New expense</h2>
+    <h2>Bill details</h2>
     <form onSubmit={submitExpense}>
       <label>Description<input name="description" placeholder="Groceries" required maxLength={160} disabled={blocked}
         value={description} onChange={event => setDescription(event.currentTarget.value)} /></label>

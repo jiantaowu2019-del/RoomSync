@@ -245,6 +245,8 @@ def inbox(cur, actor_id):
             notice["href"] = f"{scope}?expense={notice['expense_id']}"
         else:
             notice["href"] = f"/groups/{notice['group_id']}" if notice["membership_status"] == "active" else "/"
+    from .presentation import attach_notice_targets
+    attach_notice_targets(cur, actor_id, notices)
     cur.execute("SELECT collection_enabled FROM reminder_preferences WHERE member_id=%s", (actor_id,))
     preference = cur.fetchone()
     return {"notifications":notices,"collection_enabled":preference["collection_enabled"] if preference else True,
@@ -252,24 +254,8 @@ def inbox(cur, actor_id):
 
 
 def pending_actions(cur, actor_id):
-    cur.execute("""SELECT p.id,p.expense_id,e.group_id,'VOTE' AS kind FROM proposals p
-                   JOIN active_proposals a ON a.proposal_id=p.id JOIN expenses e ON e.id=p.expense_id
-                   JOIN proposal_electorate v ON v.proposal_id=p.id WHERE v.member_id=%s
-                   UNION ALL
-                   SELECT p.id,p.expense_id,e.group_id,'CONSENT' FROM proposals p
-                   JOIN active_proposals a ON a.proposal_id=p.id JOIN expenses e ON e.id=p.expense_id
-                   JOIN proposal_terms t ON t.proposal_id=p.id JOIN payable_shares s ON s.id=t.share_id
-                   WHERE s.debtor_id=%s AND t.delta_minor>0
-                   UNION ALL
-                   SELECT p.id,p.expense_id,e.group_id,'ACCEPTANCE' FROM proposals p
-                   JOIN active_proposals a ON a.proposal_id=p.id JOIN expenses e ON e.id=p.expense_id
-                   JOIN disputes d ON d.id=p.dispute_id JOIN payable_shares s ON s.id=d.share_id
-                   WHERE s.debtor_id=%s""", (actor_id,actor_id,actor_id))
-    result = []
-    for row in cur.fetchall():
-        if action_needed(cur,row["id"],actor_id,row["kind"]):
-            result.append({**row,"href":f"/groups/{row['group_id']}?expense={row['expense_id']}"})
-    return result
+    from .presentation import proposal_actions
+    return proposal_actions(cur, actor_id)[:200]
 
 
 def mark_read(cur, notification_id, actor_id):

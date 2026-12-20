@@ -9,7 +9,7 @@ async function login(browser: Browser, username: string) {
   await page.getByLabel("Username").fill(username);
   await page.getByLabel("Password").fill(`demo-${username}-test-123`);
   await page.getByRole("button", { name: "Sign in", exact: true }).click();
-  await expect(page.getByRole("heading", { name: "Shared expenses" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: /^Welcome back,/ })).toBeVisible();
   return page;
 }
 
@@ -86,6 +86,7 @@ test("recipient waiver separates cash and balance and never closes the dispute",
       await expect(thread(page)).toContainText("Dispute · Open");
       await expect(thread(page)).toContainText("Claimed when opened: $5.00");
       await expect(thread(page).locator(".dispute-response")).toHaveCount(2);
+      await page.locator(".waiver-records > summary").click();
       await expect(page.getByRole("region", { name: "Alex's waiver history", exact: true })).toContainText("Sam voluntarily waives this $5 receivable.");
       await expect(page.locator(".detail .balance")).toContainText("$52.00");
     }

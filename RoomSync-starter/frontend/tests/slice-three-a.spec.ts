@@ -1,4 +1,4 @@
-import { showPayments, viewShare, overview, supportingDiscussion } from "./navigation";
+import { records, showPayments, viewShare, overview, supportingDiscussion } from "./navigation";
 import { expect, test, type Browser, type Page } from "@playwright/test";
 
 test.setTimeout(60_000);
@@ -9,7 +9,7 @@ async function login(browser: Browser, username: string) {
   await page.getByLabel("Username").fill(username);
   await page.getByLabel("Password").fill("demo-" + username + "-test-123");
   await page.getByRole("button", { name: "Sign in", exact: true }).click();
-  await expect(page.getByRole("heading", { name: "Shared expenses" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: /^Welcome back,/ })).toBeVisible();
   return page;
 }
 
@@ -293,13 +293,13 @@ for (const legacy of [false, true]) {
       }
       await casey.goto(address);
       if (legacy) {
-        await expect(casey.getByRole("alert")).toContainText("Historical expenses are unavailable");
+        await expect(casey.getByRole("alert")).toContainText("unavailable or you do not have access");
         await expect(casey.getByText("Please explain this $5 portion.", { exact: true })).toHaveCount(0);
       } else {
         await expect(thread(casey)).toContainText("Visible response");
         await expect(thread(casey).getByLabel("Response", { exact: true })).toHaveCount(0);
         await expect(thread(casey).getByLabel("Disputed amount (USD)")).toHaveCount(0);
-        await casey.getByText("Expense activity", { exact: true }).click();
+        await records(casey);
         await expect(casey.getByText("responded to a dispute", { exact: false })).toBeVisible();
       }
       const response = await casey.request.post(origin + `/api/disputes/${disputeId}/responses`, {

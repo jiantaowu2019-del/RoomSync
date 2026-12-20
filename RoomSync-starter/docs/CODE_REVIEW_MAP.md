@@ -99,12 +99,12 @@ commands load `.env` into that environment. Do not paste local values into revie
 
 ### Locate and refresh the current bill
 
-| Exact name / type | Example | Meaning; created -> stored -> consumed | Source and symbol |
+| Identifier | Example | Source and use | Owner |
 | --- | --- | --- | --- |
-| `groupId`, `requestedExpense` — number or null / number | `10`, `50` | App parses the path; Ledger captures initial `?expense=` once per mount. They choose API scope and first detail read. | `frontend/src/main.tsx::App/Ledger` |
-| `selected`, `selectedId` — `Expense` or null / number | Expense `50`, `50` | React state holds current detail in memory; `openLedger` sets it after authorization/scope checking. Refresh reads this selected ID. | `Ledger.openLedger/refresh` |
-| `?expense=`, `history.replaceState` — URL parameter / browser API | `/groups/10?expense=50` | Successful selection writes the same ID into the current URL without adding history entries; full reload can recover the bill. | `Ledger.openLedger`; `paymentDraft.ts::expenseAddress` |
-| `StatementDraft.amount/text/attempted` — strings / bool | `5.00`, a reason, `true` while uncertain | Edits create a fresh key; sessionStorage preserves a draft and an uncertain operation through reload. Acknowledged success clears storage. | `DisputePanel.tsx::StatementForm`; `statementDraft.ts` |
+| `Route` | group 10, expense 50, share 70 | Strict URL parser and centralized address generator; resource identity is never selected by description. | `routes.readRoute/routeAddress` |
+| resource scope | `/expenses/50` + route key | Fresh entry read, stale-response guard, no cross-parent display; foreground polling updates facts without replacing drafts. | `resources.useResource`, `Ledger` |
+| action coordinates | proposal 90, `action=consent` | Server-authorized target and focus ID; old/closed target falls back to its actual permitted record. | `presentation`, `routes.useRouteFocus`, `Ledger.ActionStatus` |
+| form draft | actor + group or command path | Session-local fields and exact attempted payload/key survive navigation and reload. | `ExpenseForm`, `ActionForm`, existing payment/statement/waiver/closure draft modules |
 
 ## B. Object relationship map
 
@@ -184,9 +184,9 @@ private API operation rechecks the Session and resource relationships.
 
 ### 2. Create an expense
 
-Prerequisite: Alex created Group 10 (`GroupHome.createGroup` -> `http.add_group`
+Prerequisite: Alex created Group 10 (`HomePages.create` -> `http.add_group`
 -> `groups.create_group`) and invited existing accounts via `groups.invite`.
-Sam accepted via `GroupHome` -> POST `/api/groups/10/join` -> `groups.join`.
+Sam accepted via `HomePages.accept` -> POST `/api/groups/10/join` -> `groups.join`.
 The creator can invite; any active member can post as the expense's payer.
 
 `ExpenseForm.submitExpense` previews integer allocations -> `Ledger.addExpense`
@@ -257,7 +257,7 @@ HTTP/1.1 200 OK
 
 GET `/api/expenses/50` uses `REPEATABLE READ READ ONLY`:
 `ledger.expense_detail` reads `share_balances` (3000 - 1000 = 2000), derives
-confirmed totals/status and returns history. `ShareView` formats cents with
+confirmed totals/status and returns history. `ShareDetail` formats cents with
 `money`; it does not optimistically subtract them. Expense 50 remains OPEN at
 8000 because Casey and Jordan still owe 3000 each.
 
@@ -535,7 +535,7 @@ unrelated later Expense 60 and current roster/group page are denied. A new 500
 self-report still leaves 3250 until Alex confirms. No new dispute/proposal/vote
 while absent; existing Open discussion and original settlement roles remain.
 
-**GroupHome** lists left membership as History. An active creator re-invites
+**HomePages** lists left membership as History. An active creator re-invites
 Casey; acceptance appends JOINED and restores the same identity/Share IDs.
 Group.invitation_id identifies the latest immutable INVITED event. The UI
 includes it in the join body; missing/stale IDs cannot rejoin after an exit.
@@ -579,12 +579,11 @@ or reveal unrelated future group expenses.
   after rollback. Expense 50 owns Share 70; Share 70 owns Payment 90 and Dispute
   100; Dispute 100 owns Responses 110/111 and may have one terminal event. A successor owns a different ID and links its predecessor. A URL, name or numeric ID is not access
   permission. `expense_viewers` plus explicit role checks decide access.
-- **Selected versus URL:** `selected` disappears on document reload;
-  `?expense=50` survives. `requestedExpense` is captured once initially;
-  `openLedger` updates the URL after successful scope checking using replaceState.
-  This prevents a same-named bill from reappearing under an old ID after refresh.
-  Pages restore data through foreground/focus/pageshow events and a visible-page
-  12-second poll. Other document navigation creates fresh React page state.
+- **Selected record and URL:** `Route.expenseId/shareId` is the durable selected
+  identity, re-parsed on navigation. Link pushes a history entry; scope validation
+  precedes rendering. Typed IDs prevent a same-named bill from replacing the
+  selection. Foreground/focus/pageshow and visible-page 12-second polling refresh
+  facts; resource-scoped drafts survive navigation and reload.
 - **Report versus receipt:** REPORTED does not reduce balance; CONFIRMED does;
   REJECTED preserves the original report/reason and permits a corrected report.
   A click, browser return or return-dialog display creates no report or receipt.
@@ -615,10 +614,10 @@ invalid payload 422, and a state/key conflict 409.
 | `roomsync_session` | `http.login` -> `session_token_hash` -> `auth.viewer` -> `http.logout` |
 | `groupId`, `creator_id` | `App` -> `groups.require_group/invite`; check payment roles separately |
 | `participant_ids`, `remainder_policy` | `ExpenseForm` -> `NewGroupExpense` -> `validate_group_participants` -> `equal_allocations/add_allocations` |
-| `selected`, `requestedExpense`, `?expense=`, `share`, `view=resolution` | `ledgerNavigation` -> `Ledger.openLedger` resource check -> `selectedShare` -> overview/detail/workspace; pushState/popstate with fresh reads |
+| `selected`, `requestedExpense`, `?expense=`, `share`, `view=resolution` | `routes` -> `Ledger` resource/parent checks -> `ShareDetail`/Resolution; pushState/popstate with fresh reads |
 | `debtor_id`, `recipient_id` | Share row -> `authorize_share/authorize_payment` or dispute authorization helpers |
-| `outstanding_minor`, `confirmed_minor` | `share_balances` -> `ledger.expense_detail/share_status` -> `ShareView` |
-| `waived_minor`, `delta_minor`, `waivers` | migration 004 -> `adjustments.waive/attach_history` -> View / `ShareView`; never infer cash from remaining |
+| `outstanding_minor`, `confirmed_minor` | `share_balances` -> `ledger.expense_detail/share_status` -> `ShareDetail` |
+| `waived_minor`, `delta_minor`, `waivers` | migration 004 -> `adjustments.waive/attach_history` -> View / `ShareDetail`; never infer cash from remaining |
 | `WaiverDraft`, `saveWaiver` | `WaiverForm` -> sessionStorage -> `waive_share` -> recipient check -> idempotent Share-locked operation |
 | `key`, `requestKey`, `RequestKey` | draft/sessionStorage -> `submit` header -> `http.idempotent` -> `idempotency_records` |
 | `claimed_minor`, `outstanding_at_open_minor` | `disputes.create_dispute` -> immutable `disputes` row -> `DisputePanel` |
@@ -648,42 +647,45 @@ otherwise history) -> explicit report using the original durable operation key.
 The former-member browser case in complete-mvp.spec.ts follows this whole path.
 
 
-## F. Current expense and resolution navigation walkthrough
+## F. Current product experience walkthrough
 
-This changes presentation of the fictional dataset above, not its financial facts.
-Expense 50 -> /groups/10?expense=50 shows the compact member summary. Sam's Share
-70 -> &share=70 shows only that Share's reports, decisions, waiver/date history.
-&share=70&view=resolution joins Dispute history and its linked Proposals in one
-workspace. Former direct parties use the same query under /history; the API's
-expense_viewers still decides which records may be read.
+The approved brief is [PRODUCT_EXPERIENCE_IMPLEMENTATION](PRODUCT_EXPERIENCE_IMPLEMENTATION.md).
+The capability/test/evidence matrix is [PRODUCT_EXPERIENCE_DELIVERY](PRODUCT_EXPERIENCE_DELIVERY.md).
 
-Call chain: ExpenseOverview link -> followLedger/navigateLedger ->
-useLedgerLocation -> Ledger selectedShare validation -> ShareView ->
-ResolutionWorkspace -> active dispute/proposal and role-specific next actions.
-The existing expense_detail balance query is reused; navigation derives no new
-financial balance. Legacy expense-only URLs still open the compact overview.
+1. `main.App` -> Session read -> AppShell and `routes.useRoute`. HomePages reads
+   `GET /api/home`; `/groups` directory and `?view=new` group creation share the
+   existing invitation/group commands. Group `view=people` contains invite/exit.
+2. `routes.Link` -> pushState/custom navigation -> `Ledger` -> separate scoped
+   Group/ExpenseRows/Expense reads. Parent IDs are checked before rendering.
+   `?view=new` mounts ExpenseForm; known successful posting opens the returned
+   Expense ID. `useResource` aborts obsolete reads and polls visible pages at 12s.
+3. `ExpenseOverview` -> ExpenseBreakdown + original allocations -> own/member
+   Share Link -> ShareDetail -> existing PaymentReportForm/Decide/DuePanel.
+   Authoritative money is still `ledger.expense_detail` and `share_balances`;
+   charts only reconcile this one expense's supplied figures.
+4. Share Resolution Link or successful StatementForm -> ResolutionWorkspace ->
+   active linked ProposalsPanel decisions -> eligible waiver/proposal preparation
+   -> supporting DisputePanel and preserved history. No workspace persistence,
+   implied vote or inferred financial allocation is created by navigation.
+5. `ActionForm` clears nonattempted review acknowledgement when fields or
+   `reviewContext` change. Attempted draft payload/key is frozen. ConfirmationProvider
+   presents an accessible product modal; submitCommand uses the original API's
+   authorization -> idempotent -> command/audit/result transaction unchanged.
+6. `presentation.home` -> bounded share_tasks/proposal_actions -> TaskRow -> exact
+   Share/action/proposal URL -> useRouteFocus. NotificationsPage keeps To do apart
+   from Updates. `reminders.inbox` -> attach_notice_targets resolves owned notices
+   in a batch. A legacy ambiguous extension update stays Expense-scoped.
+7. Exit remains the original command. HomePages' previous-group shortcut ->
+   `/history?history_group=10` -> authorized retained Expense -> Share/Resolution.
+   Current invitations restore group access. Per-expense vs all authorized history
+   exports keep distinct labels and unchanged payload scopes.
 
-Creation: StatementForm -> Ledger.saveStatement -> submitStatement with the same
-operation key -> existing Dispute API transaction -> fresh Expense -> navigate to
-its exact Share workspace. Rendering the workspace creates no database record.
-Path choice is tab-local, keyed by actor/Expense/Share/active Dispute. Proposal
-fields use ActionForm's durable draft; its preview displays exact before/after
-amounts and recipient. Explicit review + Publish -> unchanged Proposal API.
-The server remains authoritative for access, role, latest balance and execution.
+Important new identifiers: `Route.action`, `proposalId/paymentId/extensionId`,
+`Task.kind/id/href`, `HomeData.tasks_truncated`, `CommandDraft.reviewContext`.
+Task IDs are presentation keys, not new ledger IDs. Focus IDs use separate
+extension-share and extension-request namespaces. Existing financial IDs, tables,
+locks, audit events, migrations and replay records are unchanged.
 
-Sam and Alex can propose for Sam's Share because they are its debtor/recipient,
-not because either is group creator. A voter or increased debtor enters through
-Important actions -> Review proposal, sees the same terms, and performs only the
-existing permitted vote/consent actions. A waiver remains a Share adjustment;
-opening/closing discussion and choosing paths never changes money. Full history
-is retained within the Share/workspace rather than spread over the overview.
-
-PaymentReturn now uses the latest visible group/history address plus the original
-Share ID for Review/recovery/success. It retains the same actor/Expense/Share/key
-checks. Refresh, popstate and foreground reads preserve that URL; a late read for
-a different Expense cannot silently replace the selection.
-
-ExpenseForm draft key: roomsync:expense-draft:<actorId>:<groupId>. Description,
-amount, participants and remainder policy survive tab reload and local navigation.
-This is distinct from the expense POST fingerprint/key used to recover an
-uncertain creation; editing a draft never submits or changes a posted expense.
+Review order: `routes.tsx` -> `main.tsx::Ledger` -> `resources.ts` ->
+`ExpenseOverview/Breakdown` -> `ShareDetail` -> `ResolutionWorkspace/ProposalsPanel`
+-> `ActionForm` -> `presentation.py` -> new backend/browser experience cases.

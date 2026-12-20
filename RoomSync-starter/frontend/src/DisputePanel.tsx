@@ -1,6 +1,7 @@
 import { useId, useState, type FormEvent } from "react";
 import { money, parseCents, type Dispute, type Share } from "./api";
 import { emptyStatement, readStatement, saveStatement, type StatementDraft } from "./statementDraft";
+import { useConfirm } from "./ui";
 import { readClosure, type ClosureDraft } from "./disputeLifecycle";
 
 export type SaveStatement = (path: string, draft: StatementDraft) => Promise<boolean>;
@@ -51,18 +52,19 @@ const statusLabel = { OPEN: "Open", RESOLVED: "Resolved", WITHDRAWN: "Withdrawn"
 function TerminalActions({ actorId, share, thread, busy, close }: {
   actorId: number; share: Share; thread: Dispute; busy: boolean; close: CloseDispute;
 }) {
+  const confirm = useConfirm();
   const [pending, setPending] = useState(() => readClosure(actorId, thread.id));
 
   async function act(kind: "resolve" | "withdraw") {
     const draft: ClosureDraft = pending ?? {
       key: crypto.randomUUID(), kind, revision: share.active_dispute_revision ?? "", attempted: false,
     };
-    if (!pending && !window.confirm(
+    if (!pending && !await confirm({ title: kind === "resolve" ? "Resolve this issue?" : "Withdraw this issue?", label: "Confirm action", message:
       `${kind === "resolve" ? "Accept the current recorded outcome and resolve" : "Withdraw"} dispute #${thread.id}?\n` +
       `Claim: ${money(thread.claimed_minor)}\nConfirmed cash: ${money(share.confirmed_minor)}\n` +
       `Waiver: ${money(share.waived_minor)}\nRemaining: ${money(share.outstanding_minor)}\n` +
       "This thread will become read-only and cannot reopen. Any unexecuted proposal will be cancelled. This action does not change the balance.",
-    )) return;
+    })) return;
     if (await close(thread.id, draft)) setPending(null);
     else setPending(readClosure(actorId, thread.id));
   }

@@ -153,42 +153,28 @@ payment permissions as every other member. The rejection form says that group
 members can read the reason. Share-level row locks and idempotency rules still
 apply. Expense remains OPEN while any share has an outstanding balance.
 
-## Page navigation
+## Page navigation (current product experience)
 
-The home address `/` shows the group list, group creation, pending invitations,
-and the Historical expenses link. Creating a group or accepting an invitation
-opens `/groups/<groupId>`. That page owns the group title, invitations, expense
-form, expense list, and details. Its Back to groups link opens the home page.
-Historical expenses use `/history` and the existing private two-person APIs.
+The current route contract is in [Product experience delivery](PRODUCT_EXPERIENCE_DELIVERY.md).
+The earlier combined group form/ledger and same-page scrolling composition is
+superseded. Home (`/`) prioritizes invitations and authorized personal tasks.
+Groups (`/groups`) is the directory; `/groups?view=new` creates a household.
+`/groups/<id>` starts with Expenses; `?view=people` contains membership/invitation
+settings and exit; `?view=new` is the dedicated expense composer.
 
-These are same-origin document links served by the FastAPI application shell.
-Reloading or following a saved group address selects the group from the path.
-Login retains that path. Browser back and forward use the browser's history.
-Each page loads its own data. A group page reads and writes only its path's
-group, and checks that a selected expense belongs to that ledger before display.
-The server remains responsible for membership and payment authorization.
-Unavailable group pages display a generic message and a link to the group list.
-The shell contains no private group data.
+The URL is authoritative for the selected Expense, Share and Resolution. Typed
+`routes.tsx::readRoute/routeAddress` handles existing bookmarks, strict resource
+IDs and parent coordinates. Same-origin Link uses pushState/popstate; modified
+clicks remain native. Fresh scoped reads on entry reject mismatched parents and
+ignore obsolete responses. Back restores a useful row/action focus. Former direct
+parties enter through filtered History; an active member following an old History
+bookmark is sent to the authorized current group context without changing IDs.
 
-After an authorized detail read, the ledger synchronizes the selected expense
-ID to the query string with history.replaceState. The initial query is captured
-once per document so this synchronization does not restart initial loading.
-Selecting or creating an expense and then reloading stays on that exact ID,
-including when several expenses have the same description. Replacing the
-current history entry preserves Back to groups/browser-back behavior.
-
-Home and ledger pages reuse the foreground refresh behavior, including the
-12-second interval, focus and visibility changes, and page restoration. The
-group form stays mounted during background refresh. Navigating to another
-document creates fresh page state. Long group titles wrap above the shortcuts,
-and mobile account controls use a separate row.
-
-Partial payment can extend the existing share controls inside the group page.
-Dispute views can likewise attach to a selected expense. A future reminder can
-extend the group URL with an expense ID, validating both membership and the
-expense's group before displaying it. Reminder delivery and consent remain in
-Slice 4. Slice 5 must define and implement former-member historical access
-before exit links are enabled. A saved URL alone never grants historical access.
+Forms unmount across views; actor/group or actor/resource scoped sessionStorage
+preserves unsubmitted fields and uncertain request payloads/keys. Foreground
+12-second refresh, visibility/focus refresh and payment-return drafts remain.
+Refresh does not replace an editable draft. New financial writes continue to use
+existing server authorization, coordination and transaction-bound idempotency.
 
 ## Slice 2B
 
@@ -275,7 +261,7 @@ characters, with NUL rejected.
    then responses for the resulting Dispute IDs. It uses `shares_by_id` and
    `threads_by_id` to attach data without changing financial fields. This is at
    most two extra queries regardless of the number of shares or responses.
-4. `ShareView` and `DisputePanel` display the financial totals and opening claim
+4. `ShareDetail` and `DisputePanel` display the financial totals and opening claim
    separately. No discussion row participates in a payment SUM.
 
 For one confirmed receipt of 1000 cents and two responses, a direct join of
@@ -655,7 +641,7 @@ creates a report without explicit confirmation.
 ## Integrated UX: expense overview, share detail and Resolution Workspace
 
 The owner's 2026-12-19 authorization reorganizes interaction within the existing
-five slices. There is no new product stage, schema, endpoint, financial state,
+five slices. There is no new product stage, schema, command endpoint, financial state,
 permission, reminder policy or dependency.
 
 Navigation reuses the existing group/history HTML entry points:
@@ -671,8 +657,8 @@ for canonical selection or the same address. No routing library is added. Missin
 or malformed Share IDs never select another Share; Expense API access and the
 Share's membership in that returned Expense are both required. Late reads of a
 previously selected Expense do not overwrite the current URL's resource. Entering a detail/workspace also reads current data. The
-existing focus/12-second polling remains. Group forms stay mounted but hidden on
-Share pages so a navigation round-trip preserves the unfinished Expense form.
+existing focus/12-second polling remains. A dedicated composer replaces the
+hidden group form; its actor/group draft survives a navigation round-trip.
 The actor/group-scoped ExpenseForm draft also survives tab refresh.
 Existing actor/resource-scoped sessionStorage keeps payment, statement, waiver,
 closure and command drafts, original payloads and uncertain-operation keys.
@@ -697,8 +683,66 @@ controls remain visible outside it. Payment/date records start collapsed in the
 workspace and remain available on Share detail. Historical
 threads/proposals, original claims, responses and terminal decisions remain
 accessible. Settlement does not hide an Open thread or stop authorized responses.
-Full Expense Activity is expandable on detail pages, absent from the overview.
+Full Expense Activity is in the secondary Expense records & export disclosure;
+it never precedes the overview or next Share action.
 
 Relevant components: ExpenseOverview, ResolutionWorkspace, ProposalsPanel,
-ActionForm.preview and Ledger/ShareView. Existing API authorization, row locks,
+ActionForm.preview, Ledger and ShareDetail. Existing API authorization, row locks,
 transaction-bound idempotency and immutable financial histories are unchanged.
+
+## Complete product experience implementation (2026-12-19)
+
+This owner-approved presentation milestone completes all five checkpoints in
+[the implementation brief](PRODUCT_EXPERIENCE_IMPLEMENTATION.md). It does not
+introduce another financial slice. Shared AppShell, page/breadcrumb, Button and
+ConfirmDialog, StatusBadge, TaskRow, reconciliation and Timeline patterns use
+semantic CSS tokens and one system sans family. Existing stack/dependencies,
+financial migrations 001-008, command schemas and permission policy are unchanged.
+
+### Read projection and privacy
+
+GET `/api/home` authenticates the Session and reads a repeatable read-only
+snapshot. `presentation.home` calls `share_tasks`, `proposal_actions`, existing
+`groups.list_groups` and an authorized unread count. Bounded queries use existing
+`expense_viewers`, current memberships, authoritative `share_balances`, pending
+reports/extensions and active proposals. They return personal action coordinates
+and individual amounts, never global monetary netting. Share source rows and
+proposal actions are capped at 200 each, with `tasks_truncated` identifying a
+partial summary. Task counts describe the shown known actions, not all debts.
+
+GET `/api/notifications` keeps its existing fields; a batch authorized projection
+adds expense/group names, actual Share coordinates and a viewer-appropriate
+label/href. Collection targets use the persisted reminder job's Share. Proposal
+notices use that proposal's dispute Share and exact action. A historical update
+without an unambiguous persisted Share identity remains Expense-scoped instead
+of guessing. Current extension tasks include the actual pending request ID.
+No schema/event backfill or financial write is performed by these projections.
+
+Home and Inbox distinguish current To do from delivered/read Updates. Reading
+an update does not complete its action. Exact route targets focus receipt,
+extension, vote, consent or author acceptance; terminal targets explain their
+current result and retain history. Unauthorized/invalid targets clear the old
+record and offer recovery without exposing hidden attributes.
+
+### Reconciliation and review
+
+Expense Overview distinguishes Expense total and originally payable Shares.
+Its labeled chart uses cash + waived + remaining; pending reports annotate the
+remaining segment. At zero payable it uses a text zero state, without division.
+Share Detail shows the existing original + redistribution - cash - waiver =
+remaining values, authorized next action and actual event timeline. Only the
+original payer gets the payer label; zero-allocation nonpayers have no amount due.
+
+Resolution puts linked active decisions before alternatives/supporting discussion.
+The independent checklist shows vote threshold, personal increase consents,
+dispute-author acceptance and financial execution; a vote alone changes nothing.
+Recipient waiver is unavailable at zero remaining, but an uncertain stored waiver
+still recovers its original operation. Proposal review is tied to fields and the
+current member/recipient/balance context. Changing either clears acknowledgement
+and preserves draft amounts. Once attempted, fields are frozen and retry uses
+exact original payload/key even after terms are superseded. The application
+confirmation modal explains the consequence and returns focus on cancellation.
+
+See the delivery map for verification, evidence, remaining accessibility checks
+and the complete four-account walkthrough. No pilot, live transfer, correction,
+refund, external notification or cross-expense aggregation is included.

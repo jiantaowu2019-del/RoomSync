@@ -1,4 +1,4 @@
-import { showPayments, viewShare, overview, memberSummary, supportingDiscussion } from "./navigation";
+import { composer, people, showPayments, viewShare, overview, memberSummary, supportingDiscussion } from "./navigation";
 import { expect, test, type Browser, type Page } from "@playwright/test";
 import { readFile } from "node:fs/promises";
 
@@ -22,7 +22,7 @@ async function fixture(browser: Browser) {
       await page.getByLabel("Username").fill(username);
       await page.getByLabel("Password").fill(`demo-${username}-test-123`);
       await page.getByRole("button", { name: "Sign in", exact: true }).click();
-      await expect(page.getByRole("heading", { name: "Shared expenses" })).toBeVisible();
+      await expect(page.getByRole("heading", { name: /^Welcome back,/ })).toBeVisible();
     }
     const [alex, sam, casey, jordan] = pages;
     const origin = new URL(alex.url()).origin;
@@ -72,8 +72,8 @@ async function recordVote(page: Page, id: number) {
 async function agree(page: Page, id: number, acknowledged = true) {
   const form = proposal(page, id).getByRole("form", { name: "Record personal consent", exact: true });
   await form.getByRole("combobox").selectOption("I accept this exact increase");
-  page.once("dialog", d => d.accept());
   await form.getByRole("button", { name: "Record personal consent", exact: true }).click();
+  await page.getByRole("dialog").getByRole("button", { name: "Confirm action", exact: true }).click();
   if (acknowledged) await expect(proposal(page, id)).toContainText("Your personal consent: Accepted");
 }
 
@@ -93,12 +93,12 @@ test("four sessions integrate waiver, closed history, voting, personal consent a
     await expect(share(f.sam)).toContainText("Remaining: $4.00");
     await refresh(f.alex);
     await expect(share(f.alex)).toContainText("Remaining: $4.00");
-    f.alex.once("dialog", d => d.accept());
     await discussion(f.alex).getByRole("button", { name: "Resolve dispute", exact: true }).click();
+    await f.alex.getByRole("dialog").getByRole("button", { name: "Confirm action", exact: true }).click();
     await expect(discussion(f.alex)).toContainText("Resolved · Read-only");
     await openDispute(f.alex, "4.00");
-    f.alex.once("dialog", d => d.accept());
     await discussion(f.alex).getByRole("button", { name: "Withdraw dispute", exact: true }).click();
+    await f.alex.getByRole("dialog").getByRole("button", { name: "Confirm action", exact: true }).click();
     await expect(discussion(f.alex)).toContainText("Withdrawn · Read-only");
     await openDispute(f.alex, "4.00");
     const source = (await f.getDetail()).shares.find((s: { debtor: string }) => s.debtor === "Alex");
@@ -111,8 +111,8 @@ test("four sessions integrate waiver, closed history, voting, personal consent a
       await form.getByLabel(`${name} change (USD)`).fill(delta);
     }
     await form.getByRole("checkbox").check();
-    f.sam.once("dialog", d => d.accept());
     await form.getByRole("button", { name: `Publish proposal for dispute #${did}`, exact: true }).click();
+    await f.sam.getByRole("dialog").getByRole("button", { name: "Confirm action", exact: true }).click();
     await expect(f.sam.locator(".proposal")).toHaveCount(1);
     const pid = (await f.getDetail()).proposals[0].id;
     for (const page of [f.alex, f.sam, f.casey]) { await refresh(page); await recordVote(page, pid); }
@@ -122,8 +122,8 @@ test("four sessions integrate waiver, closed history, voting, personal consent a
     expect((await f.getDetail()).shares.map((s: { outstanding_minor: number }) => s.outstanding_minor)).toEqual([400, 2500, 2500]);
     const acceptance = proposal(f.alex, pid).getByRole("form", { name: "Record resolution decision", exact: true });
     await acceptance.getByRole("combobox").selectOption("I accept these terms");
-    f.alex.once("dialog", d => d.accept());
     await acceptance.getByRole("button", { name: "Record resolution decision", exact: true }).click();
+    await f.alex.getByRole("dialog").getByRole("button", { name: "Confirm action", exact: true }).click();
     await expect(acceptance).toHaveCount(0);
     for (const page of [f.casey, f.jordan]) { await refresh(page); await agree(page, pid); }
     await expect(proposal(f.jordan, pid)).toContainText("EXECUTED");
@@ -159,12 +159,13 @@ test("persistent in-app reminders deep-link to the expense and extensions resche
     }, { timeout: 15_000 }).toBe(1);
     const box = await (await f.alex.request.get(f.origin + "/api/notifications")).json();
     const notice = box.notifications.find((n: { kind: string; expense_id: number }) => n.kind === "COLLECTION" && n.expense_id === f.expenseId);
-    await f.alex.getByRole("link", { name: "Notifications", exact: true }).click();
-    await expect(f.alex.getByRole("heading", { name: "Private notifications" })).toBeVisible();
-    const item = f.alex.getByRole("form", { name: `Mark notification #${notice.id} read`, exact: true }).locator("..");
+    await f.alex.getByRole("link", { name: /^Inbox/ }).click();
+    await expect(f.alex.getByRole("heading", { name: "Inbox",exact:true })).toBeVisible();
+    await f.alex.getByRole("tab",{name:/^Updates/}).click();
+    const item = f.alex.getByRole("listitem").filter({has:f.alex.getByRole("form",{name:`Mark notification #${notice.id} read`,exact:true})});
     await expect(item).toContainText("A recorded share is due.");
     await item.getByRole("link", { name: "Open related record", exact: true }).click();
-    await expect(f.alex).toHaveURL(new URL(`/groups/${f.groupId}?expense=${f.expenseId}`, f.origin).toString());
+    await expect(f.alex).toHaveURL(new URL(`/groups/${f.groupId}?expense=${f.expenseId}&share=${f.shareId}&action=payment`, f.origin).toString());
     await viewShare(f.alex, "Alex", true);
     await showPayments(f.alex);
     await showPayments(f.alex);
@@ -179,6 +180,7 @@ test("persistent in-app reminders deep-link to the expense and extensions resche
     await due.getByLabel("Extension decision", { exact: true }).selectOption("Approve");
     await due.getByLabel("Extension decision reason", { exact: true }).fill("Approved the proposed later date.");
     await due.getByRole("button", { name: "Decide extension", exact: true }).click();
+    await expect(due.getByRole("form",{name:"Decide extension",exact:true})).toHaveCount(0);
     await expect(due).toContainText("Approved the proposed later date.");
     await refresh(f.alex);
     await expect(extension).toContainText("Approved the proposed later date.");
@@ -197,13 +199,13 @@ test("exit retains only direct history, permits historical settlement and export
     const unrelated = (await post(f.sam, `/groups/${f.groupId}/expenses`, {
       description: "Unrelated future-only scope", total_minor: 9000, participant_ids: f.members.slice(1), remainder_policy: "PAYER",
     })).id;
-    await overview(f.alex);
-    f.alex.once("dialog", d => d.accept());
+    await people(f.alex);
+    await f.alex.getByText("Leave this group",{exact:true}).click();
     await f.alex.getByRole("button", { name: "Exit group", exact: true }).click();
-    await expect(f.alex).toHaveURL(f.origin + "/");
-    await f.alex.getByRole("link", { name: "Historical expenses", exact: true }).click();
-    await f.alex.getByRole("button").filter({ hasText: f.description }).click();
-    await expect(f.alex).toHaveURL(new URL(`/history?expense=${f.expenseId}`, f.origin).toString());
+    await f.alex.getByRole("dialog").getByRole("button", { name: "Confirm action", exact: true }).click();
+    await expect(f.alex).toHaveURL(f.origin + `/history?history_group=${f.groupId}`);
+    await f.alex.locator(".expense-item").filter({hasText:f.description}).click();
+    await expect(f.alex).toHaveURL(new URL(`/history?expense=${f.expenseId}&history_group=${f.groupId}`, f.origin).toString());
     await expect(f.alex.getByText("You are viewing directly involved pre-exit history.", { exact: false })).toBeVisible();
     await viewShare(f.alex, "Alex", true);
     await showPayments(f.alex);
@@ -217,7 +219,7 @@ test("exit retains only direct history, permits historical settlement and export
     await refresh(f.alex);
     await expect(share(f.alex)).toContainText("Remaining: $6.00");
     const downloadEvent = f.alex.waitForEvent("download");
-    await f.alex.getByRole("link", { name: "Export history JSON", exact: true }).click();
+    await f.alex.getByRole("link", { name: "Export all your authorized history", exact: true }).click();
     const download = await downloadEvent;
     const content = JSON.parse(await readFile((await download.path())!, "utf8"));
     const record = content.expenses.find((e: { id: number }) => e.id === f.expenseId);
@@ -229,12 +231,12 @@ test("exit retains only direct history, permits historical settlement and export
     await f.alex.goto(`/groups/${f.groupId}?expense=${unrelated}`);
     await expect(f.alex.getByRole("alert")).toContainText("do not have access");
     await expect(f.alex.getByRole("heading", { name: "Unrelated future-only scope" })).toHaveCount(0);
-    await overview(f.sam);
+    await people(f.sam);
     await f.sam.getByLabel("Invite username").fill("alex");
     await f.sam.getByRole("button", { name: "Send invitation", exact: true }).click();
     await expect(f.sam.getByRole("status")).toContainText("Invitation saved.");
     const invitation=(await (await f.alex.request.get(f.origin+"/api/groups")).json()).find((g: { id: number }) => g.id===f.groupId);
-    await f.alex.getByRole("link", { name: "Back to groups", exact: true }).click();
+    await f.alex.getByRole("navigation",{name:"Main navigation"}).getByRole("link",{name:"Home",exact:true}).click();
     const joined=f.alex.waitForResponse(r => r.url().endsWith(`/api/groups/${f.groupId}/join`) && r.request().method()==="POST");
     await f.alex.getByRole("button", { name: /^Accept invitation to Complete MVP acceptance/ }).click();
     const acceptance=await joined;
@@ -291,6 +293,7 @@ test("an unfinished expense save cannot reset a later draft", async ({ browser }
       expect(response.status()).toBe(201); committed();
       await delayed; await route.fulfill({ response });
     });
+    await composer(f.sam);
     await f.sam.getByLabel("Description", { exact: true }).fill("First acknowledged expense");
     await f.sam.getByLabel("Total (USD)", { exact: true }).fill("12.34");
     await f.sam.getByRole("checkbox", { name: "Casey", exact: true }).check();
@@ -299,6 +302,8 @@ test("an unfinished expense save cannot reset a later draft", async ({ browser }
     await expect(f.sam.getByLabel("Description", { exact: true })).toBeDisabled();
     await expect(f.sam.getByLabel("Total (USD)", { exact: true })).toBeDisabled();
     release();
+    await expect(f.sam.getByRole("heading",{name:"First acknowledged expense",exact:true})).toBeVisible();
+    await composer(f.sam);
     await expect(f.sam.getByLabel("Description", { exact: true })).toBeEnabled();
     await expect(f.sam.getByLabel("Total (USD)", { exact: true })).toHaveValue("");
     await f.sam.getByLabel("Description", { exact: true }).fill("Keep the second draft");

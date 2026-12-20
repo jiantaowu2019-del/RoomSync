@@ -1,4 +1,4 @@
-import { useState, type FormEvent } from "react";
+import { useEffect, useRef, useState, type FormEvent } from "react";
 import { money, parseCents, type Expense, type Share } from "./api";
 import {
   amountText, readPaymentDraft, rememberPaymentJump, savePaymentDraft, type PaymentDraft,
@@ -13,6 +13,11 @@ export function PaymentReportForm({ actorId, expense, share, busy, report }: {
   });
   const [draft, setDraft] = useState<PaymentDraft>(() =>
     readPaymentDraft(actorId, expense.id, share.id) ?? defaultDraft());
+  const wasPending=useRef(share.payment_pending);
+  useEffect(()=>{
+    if(wasPending.current && !share.payment_pending && !readPaymentDraft(actorId,expense.id,share.id)) setDraft(defaultDraft());
+    wasPending.current=share.payment_pending;
+  },[share.payment_pending,share.outstanding_minor,actorId,expense.id,share.id]);
   const [error, setError] = useState("");
   const amount = parseCents(draft.amount);
   const unresolved = draft.attempted;
@@ -41,7 +46,7 @@ export function PaymentReportForm({ actorId, expense, share, busy, report }: {
     {!unresolved && !canReport && <p>Enter a positive amount up to the remaining {money(share.outstanding_minor)}.</p>}
     {error && <p role="alert" className="error">{error}</p>}
     <div className="actions">
-      {!unresolved && canReport && share.payment_url && <a className="secondary"
+      {!unresolved && canReport && share.payment_url && <a className="button secondary"
         href={share.payment_url} target="_blank" rel="noopener noreferrer" onClick={event => {
           try {
             rememberPaymentJump(actorId, expense, share, draft);

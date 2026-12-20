@@ -362,3 +362,27 @@ cross-expense aggregation. None is silently included in this delivery.
 - There is no automatic proposal expiry, extra recipient veto, forced personal
   consent, current disputed-coverage field, live payment integration, or silent
   rewrite of original expense, payment, adjustment or discussion history.
+
+## 9. Complete product experience (owner approved, 2026-12-19)
+
+**Confirmed scope; implemented presentation, verification tracked separately in
+[PRODUCT_EXPERIENCE_DELIVERY](PRODUCT_EXPERIENCE_DELIVERY.md).** This milestone
+reorganizes the existing five slices; all financial and visibility requirements
+above remain in force. Persistent Home, Groups, Inbox and History destinations
+support invitation-first onboarding, a ledger-first group workspace, a dedicated
+reviewable composer, and Expense Overview -> Share Detail -> Resolution hierarchy.
+Personal position, exact reconciliation and role-specific next actions lead;
+supporting history, preferences, exports and destructive membership settings are
+secondary. Own shares retain the `You (Name)` identity cue.
+
+Inbox separates open personal actions from read/unread updates and links to the
+exact authorized Share/proposal decision. History filters do not expand access;
+the full-history export is clearly labeled as all authorized history, even while
+viewing one group. Resource IDs, old bookmarks, uncertain-operation recovery,
+immutable history and current foreground refresh behavior remain supported.
+
+**Reserved/Open:** live-user pilot and account operating policy, real providers,
+cross-expense aggregation/netting, and general committed-record correction. The
+UX milestone silently chooses none of these. It does not change original
+allocation rounding, settlement, waiver, voting, individual consent, reminder
+suppression or former-member rights.

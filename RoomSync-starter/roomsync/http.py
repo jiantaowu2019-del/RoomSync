@@ -13,7 +13,7 @@ from psycopg2.extras import Json
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, StringConstraints
 from fastapi.encoders import jsonable_encoder
 
-from . import adjustments, disputes, groups, ledger, proposals, reminders
+from . import adjustments, disputes, groups, ledger, proposals, reminders, presentation
 from .auth import COOKIE, SESSION_LIFETIME, authenticate, session_token_hash, viewer
 from .config import Settings
 from .db import connect
@@ -340,6 +340,12 @@ def create_app(settings: Settings | None = None):
             return idempotent(cur,actor,key,f"extension-decision:{extension_id}",payload,
                               lambda:reminders.decide_extension(cur,extension_id,actor,payload.accepted,payload.reason))
 
+    @app.get("/api/home")
+    def home_summary(request: Request):
+        with connect(settings.database_url) as db, db.cursor() as cur:
+            cur.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY")
+            return presentation.home(cur, viewer(cur, request)["id"])
+
     @app.get("/api/notifications")
     def notifications(request: Request):
         with connect(settings.database_url) as db, db.cursor() as cur:
@@ -479,6 +485,8 @@ def create_app(settings: Settings | None = None):
         app.mount("/assets", StaticFiles(directory=DIST / "assets"), name="assets")
 
     @app.get("/", include_in_schema=False)
+    @app.get("/groups", include_in_schema=False)
+    @app.get("/inbox", include_in_schema=False)
     @app.get("/history", include_in_schema=False)
     @app.get("/notifications", include_in_schema=False)
     @app.get("/groups/{group_id}", include_in_schema=False)

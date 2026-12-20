@@ -1,5 +1,7 @@
 # RoomSync integrated local demo: Slices 1-5
 
+> Navigation update (2026-12-19): use [the current connected product walkthrough](PRODUCT_EXPERIENCE_DELIVERY.md). The historical steps below retain business examples; combined-page forms and generic notification entry names have been superseded by dedicated Home/Groups/Inbox/History and Share/Resolution views.
+
 Use synthetic expenses and the existing four accounts: Alex, Sam, Casey, Jordan.
 This is a new acceptance group, separate from any existing food expense. IDs in
 URLs are generated; never substitute a same-named bill. No real funds or provider

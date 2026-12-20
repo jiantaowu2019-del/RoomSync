@@ -8,7 +8,7 @@ async function login(browser: Browser, username: string) {
   await page.getByLabel("Username").fill(username);
   await page.getByLabel("Password").fill("demo-" + username + "-test-123");
   await page.getByRole("button", { name: "Sign in", exact: true }).click();
-  await expect(page.getByRole("heading", { name: "Shared expenses" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: /^Welcome back,/ })).toBeVisible();
   return page;
 }
 
@@ -41,7 +41,7 @@ async function fixture(browser: Browser, name: string) {
   const share = details.shares.find((item: { debtor: string }) => item.debtor === "Sam");
   const address = "/groups/" + group.id + "?expense=" + expense.id + "&share=" + share.id;
   await Promise.all([alex.goto(address), sam.goto(address)]);
-  await expect(sam.getByRole("heading", { name, exact: true, level: 2 })).toBeVisible();
+  await expect(sam.getByRole("region", { name:"Sam's share", exact:true })).toBeVisible();
   return { alex, sam, origin, groupId: group.id, expenseId: expense.id, shareId: share.id, address };
 }
 
@@ -56,6 +56,7 @@ async function refresh(page: Page) {
 async function send(page: Page, amount: string, button: string) {
   await samShare(page).getByLabel("Payment amount (USD)").fill(amount);
   await samShare(page).getByRole("button", { name: button, exact: true }).click();
+  await expect(samShare(page).getByRole("button",{name:button,exact:true})).toHaveCount(0);
 }
 
 async function returnFromMock(page: Page) {
@@ -85,7 +86,7 @@ test("partial receipts and rejected reports retain their amounts and history", a
     await samShare(alex).getByRole("button", { name: "Confirm $10.00 received" }).click();
     await expect(alex.locator(".balance")).toContainText("$80.00");
     await refresh(sam);
-    await expect(samShare(sam)).toContainText("Partially settled");
+    await expect(samShare(sam)).toContainText("Partly settled");
     await expect(samShare(sam)).toContainText("Confirmed cash: $10.00");
     await expect(samShare(sam).getByLabel("Payment amount (USD)")).toHaveValue("20.00");
 
@@ -94,6 +95,7 @@ test("partial receipts and rejected reports retain their amounts and history", a
     await samShare(alex).getByRole("button", { name: "Reject report" }).click();
     await alex.getByLabel("Rejection reason").fill("Please correct the transferred amount.");
     await alex.getByRole("button", { name: "Submit rejection" }).click();
+    await expect(alex.getByRole("button",{name:"Submit rejection",exact:true})).toHaveCount(0);
     await refresh(sam);
     await expect(samShare(sam)).toContainText("Remaining: $20.00");
     await expect(samShare(sam)).toContainText("Please correct the transferred amount.");
@@ -104,7 +106,7 @@ test("partial receipts and rejected reports retain their amounts and history", a
     await expect(samShare(alex)).toContainText("Settled");
     await expect(alex.locator(".balance")).toContainText("$60.00");
     await expect(alex.locator(".detail .title")).toContainText("Open");
-    await expect(samShare(alex).locator(".payment")).toHaveCount(3);
+    await expect(samShare(alex).locator("[data-payment-report]")).toHaveCount(3);
   } finally {
     await Promise.all([alex, sam].map(page => page.context().close()));
   }
@@ -127,7 +129,7 @@ test("a lost partial report response retries once and a later equal amount is a 
     const retry = samShare(sam).getByRole("button", { name: "Retry report $10.00", exact: true });
     await expect(retry).toBeVisible();
     await retry.click();
-    await expect(samShare(sam).locator(".payment")).toHaveCount(1);
+    await expect(samShare(sam).locator("[data-payment-report]")).toHaveCount(1);
     await expect(retry).toHaveCount(0);
     expect(keys[1]).toBe(keys[0]);
     await refresh(alex);
@@ -135,7 +137,7 @@ test("a lost partial report response retries once and a later equal amount is a 
     await expect(samShare(alex)).toContainText("Remaining: $20.00");
     await refresh(sam);
     await send(sam, "10.00", "Report $10.00 paid");
-    await expect(samShare(sam).locator(".payment")).toHaveCount(2);
+    await expect(samShare(sam).locator("[data-payment-report]")).toHaveCount(2);
     expect(keys[2]).not.toBe(keys[0]);
     await refresh(alex);
     await samShare(alex).getByRole("button", { name: "Confirm $10.00 received" }).click();

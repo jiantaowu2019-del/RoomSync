@@ -1,5 +1,5 @@
 import { expect, test, type Browser, type Page } from "@playwright/test";
-import { overview, viewShare } from "./navigation";
+import { composer, overview, viewShare } from "./navigation";
 
 test.setTimeout(100_000);
 async function post(page: Page, path: string, data: object) {
@@ -17,7 +17,7 @@ async function fixture(browser: Browser) {
       await page.getByLabel("Username").fill(name);
       await page.getByLabel("Password").fill(`demo-${name}-test-123`);
       await page.getByRole("button", { name: "Sign in", exact: true }).click();
-      await expect(page.getByRole("heading", { name: "Shared expenses" })).toBeVisible();
+      await expect(page.getByRole("heading", { name: /^Welcome back,/ })).toBeVisible();
     }
     const [alex, sam, casey, jordan] = pages;
     const gid = (await post(jordan, "/groups", { name: "A long resolution acceptance group " + crypto.randomUUID() })).id;
@@ -59,21 +59,26 @@ test("overview stays compact; share and resolution navigation preserve URLs, bac
     await f.jordan.reload();
     await expect(f.jordan.getByRole("heading", { name: "You (Jordan)'s share", exact: true })).toBeVisible();
 
-    await expect(f.alex.locator(".payment, .dispute-panel, .waiver-entry, .due-panel, .activity")).toHaveCount(0);
+    await expect(f.alex.locator(".payment, .dispute-panel, .waiver-entry, .due-panel")).toHaveCount(0);
+    await expect(f.alex.locator(".activity")).not.toBeVisible();
     await expect(f.alex.locator(".balance")).toContainText("$57.00");
+    await composer(f.alex);
     await f.alex.getByLabel("Description", { exact: true }).fill("Keep this unfinished expense");
     await f.alex.getByLabel("Total (USD)", { exact: true }).fill("23.01");
     await f.alex.getByRole("checkbox", { name: "Sam", exact: true }).check();
     await f.alex.getByRole("radio", { name: "Distribute as evenly as possible" }).check();
+    await f.alex.goto(f.address);
     await f.alex.getByRole("link", { name: "You (Alex)'s share", exact: true }).click();
     await expect(f.alex).toHaveURL(new RegExp(`expense=${f.eid}&share=${f.sid}$`));
     await expect(f.alex.getByLabel("Description", { exact: true })).not.toBeVisible();
     await f.alex.reload();
     await expect(f.alex.getByRole("region", { name: "Alex's share", exact: true })).toContainText("Remaining: $7.00");
     await overview(f.alex);
+    await composer(f.alex);
     await expect(f.alex.getByLabel("Description", { exact: true })).toHaveValue("Keep this unfinished expense");
     await expect(f.alex.getByLabel("Total (USD)", { exact: true })).toHaveValue("23.01");
     await expect(f.alex.getByRole("radio", { name: "Distribute as evenly as possible" })).toBeChecked();
+    await f.alex.goto(f.address);
     await openIssue(f.alex);
     await expect(f.alex.locator(".payment-schedule")).not.toHaveAttribute("open", "");
     await expect(f.alex).toHaveURL(new RegExp(`expense=${f.eid}&share=${f.sid}&view=resolution$`));
@@ -92,7 +97,7 @@ test("overview stays compact; share and resolution navigation preserve URLs, bac
     await expect(f.alex.getByLabel("Jordan change (USD)")).toHaveValue("2.50");
     expect((await f.read()).proposals).toHaveLength(0);
     await f.alex.goto(`${f.address}&share=99999999&view=resolution`);
-    await expect(f.alex.getByRole("alert")).toContainText("This share is unavailable");
+    await expect(f.alex.getByRole("alert")).toContainText("does not belong to the requested view");
     await expect(f.alex.getByRole("region", { name: "Resolution workspace", exact: true })).toHaveCount(0);
   } finally { await Promise.all(f.pages.map(p => p.context().close())); }
 });
@@ -113,8 +118,8 @@ test("debtor publishes without recipient permission; ordinary group approval nev
     for (const [name, delta] of [["Alex", "-5.00"], ["Casey", "2.50"], ["Jordan", "2.50"]]) await f.alex.getByLabel(`${name} change (USD)`).fill(delta);
     await expect(f.alex.getByRole("region", { name: "Proposal preview" })).toContainText("Casey: +$2.50");
     await f.alex.getByLabel("I reviewed the exact changes, recipient and affected members above.").check();
-    f.alex.once("dialog", d => d.accept());
     await f.alex.getByRole("button", { name: `Publish proposal for dispute #${did}`, exact: true }).click();
+    await f.alex.getByRole("dialog").getByRole("button", { name: "Confirm action", exact: true }).click();
     await expect(f.alex.locator(".proposal")).toHaveCount(1);
     const pid = (await f.read()).proposals[0].id;
     await post(f.sam, `/proposals/${pid}/votes`, { choice: "NO" });
@@ -125,8 +130,8 @@ test("debtor publishes without recipient permission; ordinary group approval nev
       await viewShare(page, "Alex", true); await page.reload();
       const form = page.getByRole("form", { name: "Record personal consent", exact: true });
       await form.getByRole("combobox").selectOption("I accept this exact increase");
-      page.once("dialog", d => d.accept());
       await form.getByRole("button", { name: "Record personal consent", exact: true }).click();
+      await page.getByRole("dialog").getByRole("button", { name: "Confirm action", exact: true }).click();
       await expect(page.locator(".proposal")).toContainText("Your personal consent: Accepted");
     }
     const detail = await f.read();
@@ -177,7 +182,7 @@ test("legacy resolution stays private and foreign-group workspace links disclose
     await expect(f.sam.getByRole("region", { name: "Resolution workspace", exact: true })).toContainText("Only the original two participants");
     await expect(f.sam.getByRole("button", { name: "Prepare redistribution proposal" })).toHaveCount(0);
     await f.casey.goto(address);
-    await expect(f.casey.getByRole("alert")).toContainText("Historical expenses are unavailable");
+    await expect(f.casey.getByRole("alert")).toContainText("unavailable or you do not have access");
     await expect(f.casey.getByRole("region", { name: "Resolution workspace", exact: true })).toHaveCount(0);
     const gid = (await post(f.sam, "/groups", { name: "Private foreign-group route" })).id;
     await f.jordan.goto(`/groups/${gid}?expense=${f.eid}&share=${f.sid}&view=resolution`);
