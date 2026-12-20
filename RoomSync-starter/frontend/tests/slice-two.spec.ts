@@ -1,3 +1,4 @@
+import { overview, viewShare, memberSummary } from "./navigation";
 import { expect, test, type Browser, type Page } from "@playwright/test";
 
 test.setTimeout(60_000);
@@ -39,6 +40,7 @@ async function fillExpense(page: Page, description: string, total: string) {
 }
 
 async function openExpense(page: Page, description: string) {
+  if (await page.getByRole("link", { name: "Back to expense overview", exact: true }).count()) await overview(page);
   await page.getByRole("button", { name: "Refresh", exact: true }).click();
   await page.getByRole("button", { name: new RegExp(description) }).click();
   await expect(page.getByRole("heading", { name: description, exact: true })).toBeVisible();
@@ -73,6 +75,7 @@ test("four members settle the expense one share at a time", async ({ browser }) 
       ["Sam", sam, "$60.00"], ["Casey", casey, "$30.00"], ["Jordan", jordan, "$0.00"],
     ] as const) {
       await openExpense(debtor, description);
+      await viewShare(debtor, name);
       const totalBeforeReport = await alex.locator(".balance strong").innerText();
       await expect(share(debtor, name).getByRole("link", { name: "Go to payment" }))
         .toHaveAttribute("href", "https://pay.example.test/u/alex");
@@ -80,13 +83,15 @@ test("four members settle the expense one share at a time", async ({ browser }) 
       await expect(share(debtor, name)).toContainText("Payment reported");
       await expect(debtor.locator(".balance")).toContainText(totalBeforeReport);
       await openExpense(alex, description);
+      await viewShare(alex, name);
       await share(alex, name).getByRole("button", { name: "Confirm $30.00 received" }).click();
       await expect(alex.locator(".balance")).toContainText(remaining);
       await expect(share(alex, name)).toContainText("Settled");
       await expect(alex.locator(".detail .title")).toContainText(name === "Jordan" ? "Settled" : "Open");
       if (name === "Sam") {
-        await expect(share(alex, "Casey")).toContainText("Remaining: $30.00");
-        await expect(share(alex, "Jordan")).toContainText("Remaining: $30.00");
+        await overview(alex);
+        await expect(memberSummary(alex, "Casey")).toContainText("Remaining: $30.00");
+        await expect(memberSummary(alex, "Jordan")).toContainText("Remaining: $30.00");
       }
     }
   } finally {
@@ -118,7 +123,7 @@ test("preview matches saved allocations and observers see rejection activity", a
     const even = ["Alex$30.01", "Sam$30.01", "Casey$30.01", "Jordan$30.00"];
     await expect(preview.locator("li")).toHaveText(even);
     await alex.getByRole("button", { name: "Add expense", exact: true }).click();
-    await expect(saved.locator("li")).toHaveText(even);
+    await expect(saved.locator(".allocation-values")).toHaveText(even);
 
     await fillExpense(alex, "Three-person dinner", "90.02");
     await expect(alex.getByRole("button", { name: "Add expense", exact: true })).toBeDisabled();
@@ -127,30 +132,36 @@ test("preview matches saved allocations and observers see rejection activity", a
     const payerRemainder = ["Alex$30.02", "Sam$30.00", "Casey$30.00"];
     await expect(preview.locator("li")).toHaveText(payerRemainder);
     await alex.getByRole("button", { name: "Add expense", exact: true }).click();
-    await expect(saved.locator("li")).toHaveText(payerRemainder);
+    await expect(saved.locator(".allocation-values")).toHaveText(payerRemainder);
     await openExpense(sam, "Three-person dinner");
+    await viewShare(sam, "Sam");
     await share(sam, "Sam").getByRole("button", { name: "Report $30.00 paid" }).click();
 
     await openExpense(jordan, "Three-person dinner");
     await expect(jordan.getByText("You have no allocation for this expense.")).toBeVisible();
+    await viewShare(jordan, "Sam");
     await expect(share(jordan, "Sam")).toContainText("Payment reported");
     await expect(jordan.getByRole("button", { name: /Confirm|Reject report|Report .* paid/ })).toHaveCount(0);
     await expect(jordan.getByRole("link", { name: "Go to payment" })).toHaveCount(0);
     await openExpense(alex, "Three-person dinner");
+    await viewShare(alex, "Sam");
     await share(alex, "Sam").getByRole("button", { name: "Reject report" }).click();
     await expect(alex.getByText("Visible to group members.")).toBeVisible();
     await alex.getByLabel("Rejection reason").fill("Wrong receipt");
     await alex.getByRole("button", { name: "Submit rejection" }).click();
     await expect(share(alex, "Sam")).toContainText("Wrong receipt");
     await openExpense(jordan, "Three-person dinner");
+    await viewShare(jordan, "Sam");
     await expect(share(jordan, "Sam")).toContainText("Wrong receipt");
+    await jordan.getByText("Expense activity", { exact: true }).click();
     await expect(jordan.locator(".activity")).toContainText("Alex rejected the report");
 
+    await overview(alex);
     await fillExpense(alex, "One cent", "0.01");
     await alex.getByRole("checkbox", { name: "Sam" }).check();
     await expect(preview.locator("li")).toHaveText(["Alex$0.01", "Sam$0.00"]);
     await alex.getByRole("button", { name: "Add expense", exact: true }).click();
-    await expect(saved.locator("li")).toHaveText(["Alex$0.01", "Sam$0.00"]);
+    await expect(saved.locator(".allocation-values")).toHaveText(["Alex$0.01", "Sam$0.00"]);
     await expect(alex.getByText("No payments are due for this expense.")).toBeVisible();
     await expect(alex.locator(".detail .title")).toContainText("Settled");
   } finally {
@@ -190,7 +201,10 @@ test("retrying a committed group expense after a reload reuses its request key",
     await submitExpense();
     await expect(alex.getByLabel("Description")).toHaveValue("");
     await expect(rows).toHaveCount(1);
+    await viewShare(alex, "Sam");
+    await alex.getByText("Expense activity", { exact: true }).click();
     await expect(alex.getByText("created the expense", { exact: false })).toHaveCount(1);
+    await overview(alex);
     expect(keys[0]).toBeTruthy();
     expect(keys[1]).toBe(keys[0]);
     await submitExpense();
@@ -229,10 +243,10 @@ test("Sam can fund either a four-member or a two-member expense", async ({ brows
 
     await openExpense(alex, "Sam paid for four");
     await expect(alex.locator(".expense-summary > div")).toHaveText(["Paid bySam", "Total paid$101.01"]);
-    await expect(alex.getByRole("region", { name: "Amount per person" }).locator("li")).toHaveText(allAmounts);
+    await expect(alex.getByRole("region", { name: "Amount per person" }).locator(".allocation-values")).toHaveText(allAmounts);
     await expect(alex.locator(".balance")).toHaveText("Total outstanding$75.75");
     for (const name of ["Alex", "Casey", "Jordan"]) {
-      await expect(share(alex, name)).toContainText("Remaining: $25.25");
+      await expect(memberSummary(alex, name)).toContainText("Remaining: $25.25");
     }
     await expect(share(alex, "Sam")).toHaveCount(0);
 
@@ -247,7 +261,7 @@ test("Sam can fund either a four-member or a two-member expense", async ({ brows
 
     for (const observer of [alex, jordan]) {
       await openExpense(observer, "Sam paid with Casey");
-      await expect(observer.getByRole("region", { name: "Amount per person" }).locator("li")).toHaveText(twoAmounts);
+      await expect(observer.getByRole("region", { name: "Amount per person" }).locator(".allocation-values")).toHaveText(twoAmounts);
       await expect(observer.getByText("You have no allocation for this expense.")).toBeVisible();
       await expect(observer.getByRole("button", { name: /Report .* paid|Confirm .* received|Reject report/ })).toHaveCount(0);
     }
@@ -284,12 +298,15 @@ test("foreground polls and returning to the page update other accounts without l
 
     await sam.clock.runFor(12_000);
     await sam.getByRole("button", { name: /^Selected expense/ }).click();
+    await viewShare(sam, "Sam");
     await share(sam, "Sam").getByRole("button", { name: "Report $30.00 paid" }).click();
     await expect(share(sam, "Sam")).toContainText("Waiting for Alex to confirm receipt.");
 
     await alex.clock.runFor(12_000);
+    await viewShare(alex, "Sam");
     const confirm = share(alex, "Sam").getByRole("button", { name: "Confirm $30.00 received" });
     await expect(confirm).toBeVisible();
+    await overview(alex);
     await expect(alex.getByRole("button", { name: /^Selected expense/ })).toHaveAttribute("aria-current", "true");
     await expect(alex.getByLabel("Description")).toHaveValue("Unsubmitted draft");
     await expect(alex.getByLabel("Total (USD)")).toHaveValue("23.01");
@@ -301,6 +318,7 @@ test("foreground polls and returning to the page update other accounts without l
       Object.defineProperty(document, "visibilityState", { configurable: true, value: "hidden" });
       document.dispatchEvent(new Event("visibilitychange"));
     });
+    await viewShare(alex, "Sam");
     await confirm.click();
     await expect(alex.locator(".detail .title")).toContainText("Settled");
     await sam.clock.runFor(12_000);
@@ -310,6 +328,7 @@ test("foreground polls and returning to the page update other accounts without l
       document.dispatchEvent(new Event("visibilitychange"));
     });
     await expect(sam.locator(".detail .title")).toContainText("Settled");
+    await overview(sam);
     await expect(sam.getByRole("button", { name: /^Selected expense/ })).toHaveAttribute("aria-current", "true");
   } finally {
     await Promise.all([alex, sam].map(page => page.context().close()));

@@ -1,3 +1,4 @@
+import { showPayments, viewShare, overview, memberSummary, supportingDiscussion } from "./navigation";
 import { expect, test, type Browser, type Page } from "@playwright/test";
 
 test.setTimeout(60_000);
@@ -46,8 +47,9 @@ async function fixture(browser: Browser) {
     await post(sam, `/payments/${paymentId}/confirm`, { amount_minor: 1800 });
     const disputeId = (await post(alex, `/shares/${shareId}/disputes`, { amount_minor: 500, reason: "Please reconsider this $5 food charge." })).id;
     for (const body of ["First explanation", "Second explanation"]) await post(sam, `/disputes/${disputeId}/responses`, { body });
-    const address = `/groups/${groupId}?expense=${expenseId}`;
+    const address = `/groups/${groupId}?expense=${expenseId}&share=${shareId}&view=resolution`;
     await Promise.all(pages.map(page => page.goto(address)));
+    for (const page of pages) await showPayments(page);
     for (const page of pages) await expect(share(page)).toContainText("Remaining: $7.00");
     return { pages, alex, sam, casey, jordan, origin, expenseId, shareId, disputeId, address, getDetail };
   } catch (error) {
@@ -57,6 +59,8 @@ async function fixture(browser: Browser) {
 }
 
 async function fillWaiver(page: Page, amount: string, reason: string) {
+  const choose = page.getByRole("button", { name: "Choose recipient waiver", exact: true });
+  if (await choose.count()) await choose.click();
   await share(page).getByLabel("Waiver amount (USD)").fill(amount);
   await share(page).getByLabel("Waiver reason").fill(reason);
 }

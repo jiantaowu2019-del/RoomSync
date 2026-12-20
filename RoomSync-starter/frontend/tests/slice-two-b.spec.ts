@@ -37,11 +37,11 @@ async function fixture(browser: Browser, name: string) {
   const expense = await post(alex, "/groups/" + group.id + "/expenses", {
     description: name, total_minor: 12000, participant_ids: memberIds, remainder_policy: "PAYER",
   });
-  const address = "/groups/" + group.id + "?expense=" + expense.id;
-  await Promise.all([alex.goto(address), sam.goto(address)]);
-  await expect(sam.getByRole("heading", { name, exact: true, level: 2 })).toBeVisible();
   const details = await (await sam.request.get(origin + "/api/expenses/" + expense.id)).json();
   const share = details.shares.find((item: { debtor: string }) => item.debtor === "Sam");
+  const address = "/groups/" + group.id + "?expense=" + expense.id + "&share=" + share.id;
+  await Promise.all([alex.goto(address), sam.goto(address)]);
+  await expect(sam.getByRole("heading", { name, exact: true, level: 2 })).toBeVisible();
   return { alex, sam, origin, groupId: group.id, expenseId: expense.id, shareId: share.id, address };
 }
 

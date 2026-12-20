@@ -1,3 +1,4 @@
+import { viewShare } from "./navigation";
 import { expect, test, type Page } from "@playwright/test";
 
 async function login(page: Page, username: string) {
@@ -31,6 +32,8 @@ test("two members settle an expense after rejecting an incorrect report", async 
     await expect(alex.getByRole("link", { name: "Go to payment" })).toHaveCount(0);
     await sam.getByRole("link", { name: "Historical expenses", exact: true }).click();
     await expect(sam.locator(".balance")).toContainText("$30.00");
+    await viewShare(alex, "Sam");
+    await viewShare(sam, "Sam");
 
     await samContext.route("https://pay.example.test/u/alex", route =>
       route.fulfill({ contentType: "text/html", body: "<h1>Mock payment destination</h1>" }));

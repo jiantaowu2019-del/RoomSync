@@ -8,7 +8,7 @@ function signed(value: string) {
   if (cents === null) throw new Error("Enter exact USD cents for every change.");
   return negative ? -cents : cents;
 }
-const change = (amount: number) => `${amount > 0 ? "+" : "−"}${money(Math.abs(amount))}`;
+const change = (amount: number) => amount === 0 ? money(0) : `${amount > 0 ? "+" : "−"}${money(Math.abs(amount))}`;
 
 function ProposalView({ proposal, expense, actorId, busy, save }: {
   proposal: Proposal; expense: Expense; actorId: number; busy: boolean; save: SaveCommand;
@@ -57,26 +57,38 @@ function ProposalView({ proposal, expense, actorId, busy, save }: {
   </section>;
 }
 
-export function ProposalsPanel({ expense, actorId, busy, save }: {
-  expense: Expense; actorId: number; busy: boolean; save: SaveCommand;
+export function ProposalsPanel({ expense, actorId, shareId, showEditor, busy, save }: {
+  expense: Expense; actorId: number; shareId: number; showEditor: boolean; busy: boolean; save: SaveCommand;
 }) {
   if (expense.group_id === null) return null;
   return <section className="proposal-panel" aria-label="Group proposals">
-    <h3>Group proposals</h3>
+    <h4>Linked group proposals</h4>
     <p>Only the dispute's debtor or recipient can publish. New obligations require each increased debtor's explicit consent and the dispute author's separate acceptance.</p>
-    {expense.shares.filter(s => s.debtor_id === actorId || s.recipient_id === actorId).map(share => share.disputes.map(thread => {
+    {expense.shares.filter(s => s.id === shareId && (s.debtor_id === actorId || s.recipient_id === actorId)).map(share => share.disputes.map(thread => {
       const targets = expense.shares.filter(s => s.recipient_id === share.recipient_id);
       return <ActionForm key={thread.id} actorId={actorId} path={`/disputes/${thread.id}/proposals`}
-        available={expense.viewer_active && thread.status === "OPEN" && !expense.proposals.some(p => p.dispute_id === thread.id && p.status === "ACTIVE")}
+        available={showEditor && expense.viewer_active && thread.status === "OPEN" && !expense.proposals.some(p => p.dispute_id === thread.id && p.status === "ACTIVE")}
         busy={busy} save={save} label={`Publish proposal for dispute #${thread.id}`}
         fields={[{ name: "reason", label: "Proposal reason (visible to authorized members)", type: "textarea" },
-          ...targets.map(s => ({ name: String(s.id), label: `${s.debtor} change (USD)`, initial: "0.00" }))]}
+          ...targets.map(s => ({ name: String(s.id), label: `${s.debtor} change (USD)`, initial: "0.00" })),
+          { name: "reviewed", label: "I reviewed the exact changes, recipient and affected members above.", type: "checkbox" }]}
+        preview={values => {
+          try {
+            const changes = targets.map(s => ({ share: s, delta: signed(values[String(s.id)] ?? "0") })).filter(t => t.delta !== 0);
+            if (changes.some(t => t.share.outstanding_minor + t.delta < 0)) return <p role="alert">These draft terms would create a negative remaining balance. Check the exact amounts.</p>;
+            return <section aria-label="Proposal preview"><h5>Exact proposed changes</h5><p>Recipient: {share.recipient}. Nothing is published until you explicitly confirm.</p>
+              <ul>{changes.map(t => <li key={t.share.id}>{t.share.debtor}: {change(t.delta)}; {money(t.share.outstanding_minor)} → {money(t.share.outstanding_minor + t.delta)} remaining</li>)}</ul>
+              <p>Net change: {change(changes.reduce((total, t) => total + t.delta, 0))}. Required: $0.00. Each increased debtor must personally consent.</p></section>;
+          } catch { return <p>Enter exact USD amounts to preview the proposal.</p>; }
+        }}
+        confirmation="Publish these exact financial changes for group voting? No consent or vote is submitted on anyone else's behalf."
         build={values => {
+          if (values.reviewed !== "yes") throw new Error("Review the exact terms before publishing.");
           const terms = targets.map(s => ({ share_id: s.id, delta_minor: signed(values[String(s.id)]) })).filter(t => t.delta_minor !== 0);
           if (terms.length < 2 || terms.reduce((sum, t) => sum + t.delta_minor, 0) !== 0) throw new Error("At least two nonzero changes must sum to zero; use a minus sign for debt reduction.");
           return { reason: values.reason.trim(), terms };
         }} />;
     }))}
-    {expense.proposals.map(proposal => <ProposalView key={proposal.id} proposal={proposal} expense={expense} actorId={actorId} busy={busy} save={save} />)}
+    {expense.proposals.filter(p => expense.shares.find(s => s.id === shareId)?.disputes.some(d => d.id === p.dispute_id)).map(proposal => <ProposalView key={proposal.id} proposal={proposal} expense={expense} actorId={actorId} busy={busy} save={save} />)}
   </section>;
 }

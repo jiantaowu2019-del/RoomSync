@@ -1,4 +1,4 @@
-import { useId, useState, type FormEvent } from "react";
+import { useId, useState, type ReactNode, type FormEvent } from "react";
 import { ApiError, submit } from "./api";
 
 type Values = Record<string, string>;
@@ -31,9 +31,9 @@ export async function submitCommand(actorId: number, path: string, draft: Comman
   if (read(actorId, path)?.key === draft.key) sessionStorage.removeItem(storageKey(actorId, path));
 }
 
-export function ActionForm({ actorId, path, fields = [], build, label, available = true, busy, save, confirmation }: {
+export function ActionForm({ actorId, path, fields = [], build, label, available = true, busy, save, confirmation, preview }: {
   actorId: number; path: string; fields?: Field[]; build: (values: Values) => object; label: string;
-  available?: boolean; busy: boolean; save: SaveCommand; confirmation?: string;
+  available?: boolean; busy: boolean; save: SaveCommand; confirmation?: string; preview?: (values: Values) => ReactNode;
 }) {
   const initial = () => ({ key: crypto.randomUUID(), values: Object.fromEntries(fields.map(f => [f.name, f.initial ?? ""])), payload: null, attempted: false });
   const [draft, setDraft] = useState<CommandDraft>(() => read(actorId, path) ?? initial());
@@ -70,6 +70,7 @@ export function ActionForm({ actorId, path, fields = [], build, label, available
             value={draft.values[field.name] ?? ""} onChange={e => edit(field.name, e.currentTarget.value)} />}
       </div>)}
     </fieldset>
+    {preview?.(draft.values)}
     {error && <p role="alert">{error}</p>}
     {draft.attempted && <p>The previous request has an unknown result. Recover the original operation with the same key.</p>}
     <button disabled={busy}>{draft.attempted ? `Retry ${label.toLowerCase()}` : label}</button>

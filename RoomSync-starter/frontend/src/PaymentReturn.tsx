@@ -53,7 +53,7 @@ export function PaymentReturn({ actorId }: { actorId: number }) {
     // Reload the form's saved operation after an uncertain modal submission.
     // Otherwise its pre-modal state could start a new operation after a lost response.
     if (prompt && readPaymentDraft(actorId, prompt.jump.expenseId, prompt.jump.shareId)?.attempted) {
-      window.location.assign(visibleExpenseAddress(prompt.expense));
+      window.location.assign(visibleExpenseAddress(prompt.expense, prompt.share.id));
       return;
     }
     dialog.current?.close();
@@ -75,7 +75,7 @@ export function PaymentReturn({ actorId }: { actorId: number }) {
       await reportPayment(actorId, prompt.expense.id, prompt.share.id, {
         amount: amountText(prompt.jump.amountMinor), key: prompt.jump.requestKey, attempted: false,
       });
-      window.location.assign(visibleExpenseAddress(latest.expense));
+      window.location.assign(visibleExpenseAddress(latest.expense, latest.share.id));
     } catch (error) {
       setError(error instanceof ApiError ? error.message : "Unable to reach RoomSync. Retry the report from the original expense.");
     } finally {
@@ -102,7 +102,7 @@ export function PaymentReturn({ actorId }: { actorId: number }) {
     <div className="actions">
       <button disabled={busy || changed} onClick={() => void confirmReport()}>Transferred, report {money(jump.amountMinor)}</button>
       <button className="quiet" disabled={busy} onClick={later}>Continue later</button>
-      <a href={visibleExpenseAddress(expense)}>Review original expense</a>
+      <a href={visibleExpenseAddress(expense, share.id)}>Review original expense</a>
     </div>
   </dialog>;
 }

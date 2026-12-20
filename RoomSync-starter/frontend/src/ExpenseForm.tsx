@@ -1,4 +1,4 @@
-import { useState, type FormEvent } from "react";
+import { useEffect, useState, type FormEvent } from "react";
 import { money, parseCents, type Member, type RemainderPolicy } from "./api";
 
 export type ExpenseDraft = {
@@ -8,15 +8,32 @@ export type ExpenseDraft = {
   remainder_policy: RemainderPolicy;
 };
 
-export function ExpenseForm({ members, payer, busy, save }: {
+export function ExpenseForm({ members, payer, groupId, busy, save }: {
   members: Member[];
   payer: Member;
+  groupId: number;
   busy: boolean;
   save: (draft: ExpenseDraft) => Promise<boolean>;
 }) {
-  const [selected, setSelected] = useState([payer.id]);
-  const [amount, setAmount] = useState("");
-  const [policy, setPolicy] = useState<RemainderPolicy>("PAYER");
+  const storageKey = `roomsync:expense-draft:${payer.id}:${groupId}`;
+  const [initial] = useState(() => {
+    try {
+      const draft = JSON.parse(sessionStorage.getItem(storageKey) ?? "null");
+      if (draft && typeof draft.description === "string" && typeof draft.amount === "string" &&
+          ["PAYER", "EVEN"].includes(draft.policy) && Array.isArray(draft.selected) &&
+          draft.selected.every((id: unknown) => typeof id === "number" && Number.isSafeInteger(id) && id > 0)) return draft as {
+            description: string; amount: string; policy: RemainderPolicy; selected: number[];
+          };
+    } catch { /* Ignore malformed tab-local drafts. */ }
+    return { description: "", amount: "", policy: "PAYER" as RemainderPolicy, selected: [payer.id] };
+  });
+  const [description, setDescription] = useState(initial.description);
+  const [selected, setSelected] = useState(() => Array.from(new Set([payer.id, ...initial.selected])));
+  const [amount, setAmount] = useState(initial.amount);
+  const [policy, setPolicy] = useState<RemainderPolicy>(initial.policy);
+  useEffect(() => {
+    sessionStorage.setItem(storageKey, JSON.stringify({ description, selected, amount, policy }));
+  }, [storageKey, description, selected, amount, policy]);
   const [submitting, setSubmitting] = useState(false);
   const blocked = busy || submitting;
   const participants = members.filter(member => selected.includes(member.id)).sort((a, b) =>
@@ -40,6 +57,7 @@ export function ExpenseForm({ members, payer, busy, save }: {
       remainder_policy: effectivePolicy,
     })) {
       form.reset();
+      setDescription("");
       setAmount("");
       setSelected([payer.id]);
       setPolicy("PAYER");
@@ -49,7 +67,8 @@ export function ExpenseForm({ members, payer, busy, save }: {
   return <section className="panel">
     <h2 id="new-expense-heading" tabIndex={-1}>New expense</h2>
     <form onSubmit={submitExpense}>
-      <label>Description<input name="description" placeholder="Groceries" required maxLength={160} disabled={blocked} /></label>
+      <label>Description<input name="description" placeholder="Groceries" required maxLength={160} disabled={blocked}
+        value={description} onChange={event => setDescription(event.currentTarget.value)} /></label>
       <label>Total (USD)<input name="total" inputMode="decimal" placeholder="0.00" required maxLength={20}
         value={amount} disabled={blocked} onChange={event => setAmount(event.currentTarget.value)} /></label>
       <fieldset disabled={blocked}>

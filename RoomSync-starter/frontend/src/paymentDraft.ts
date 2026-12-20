@@ -77,8 +77,8 @@ export function expenseAddress(groupId: number | null, expenseId: number) {
   return (groupId === null ? "/history" : `/groups/${groupId}`) + `?expense=${expenseId}`;
 }
 
-export function visibleExpenseAddress(expense: Expense) {
-  return expenseAddress(expense.viewer_active ? expense.group_id : null, expense.id);
+export function visibleExpenseAddress(expense: Expense, shareId?: number) {
+  return expenseAddress(expense.viewer_active ? expense.group_id : null, expense.id) + (shareId === undefined ? "" : `&share=${shareId}`);
 }
 
 export async function readJumpExpense(jump: PaymentJump) {

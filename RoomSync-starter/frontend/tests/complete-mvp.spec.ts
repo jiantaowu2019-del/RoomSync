@@ -1,3 +1,4 @@
+import { showPayments, viewShare, overview, memberSummary, supportingDiscussion } from "./navigation";
 import { expect, test, type Browser, type Page } from "@playwright/test";
 import { readFile } from "node:fs/promises";
 
@@ -40,8 +41,9 @@ async function fixture(browser: Browser) {
     const shareId = shares.find((s: { debtor: string }) => s.debtor === "Alex").id;
     const paymentId = (await post(alex, `/shares/${shareId}/payments`, { amount_minor: 1800 })).id;
     await post(sam, `/payments/${paymentId}/confirm`, { amount_minor: 1800 });
-    const address = `/groups/${groupId}?expense=${expenseId}`;
+    const address = `/groups/${groupId}?expense=${expenseId}&share=${shareId}&view=resolution`;
     await Promise.all(pages.map(p => p.goto(address)));
+    for (const page of pages) await showPayments(page);
     await expect(share(alex)).toContainText("Remaining: $7.00");
     return { pages, alex, sam, casey, jordan, groupId, expenseId, shareId, shares, members, description, address, origin, getDetail };
   } catch (error) { await Promise.all(pages.map(p => p.context().close())); throw error; }
@@ -84,6 +86,7 @@ test("four sessions integrate waiver, closed history, voting, personal consent a
       await discussion(f.sam).getByLabel("Response", { exact: true }).fill(body);
       await discussion(f.sam).getByRole("button", { name: "Add response", exact: true }).click();
     }
+    await f.sam.getByRole("button", { name: "Choose recipient waiver", exact: true }).click();
     await share(f.sam).getByLabel("Waiver amount (USD)").fill("3.00");
     await share(f.sam).getByLabel("Waiver reason").fill("Voluntary partial concession.");
     await share(f.sam).getByRole("button", { name: "Confirm $3.00 waiver", exact: true }).click();
@@ -101,11 +104,14 @@ test("four sessions integrate waiver, closed history, voting, personal consent a
     const source = (await f.getDetail()).shares.find((s: { debtor: string }) => s.debtor === "Alex");
     const did = source.active_dispute_id;
     await refresh(f.sam);
+    await f.sam.getByRole("button", { name: "Prepare redistribution proposal", exact: true }).click();
     const form = f.sam.getByRole("form", { name: `Publish proposal for dispute #${did}`, exact: true });
     await form.getByLabel("Proposal reason (visible to authorized members)").fill("Reduce Alex by $2; Casey and Jordan explicitly consider $1 each.");
     for (const [name, delta] of [["Alex", "-2.00"], ["Casey", "1.00"], ["Jordan", "1.00"]]) {
       await form.getByLabel(`${name} change (USD)`).fill(delta);
     }
+    await form.getByRole("checkbox").check();
+    f.sam.once("dialog", d => d.accept());
     await form.getByRole("button", { name: `Publish proposal for dispute #${did}`, exact: true }).click();
     await expect(f.sam.locator(".proposal")).toHaveCount(1);
     const pid = (await f.getDetail()).proposals[0].id;
@@ -127,8 +133,11 @@ test("four sessions integrate waiver, closed history, voting, personal consent a
       await expect(share(page)).toContainText("Waiver: $3.00");
       await expect(share(page)).toContainText("Redistribution: −$2.00");
       await expect(share(page)).toContainText("Remaining: $2.00");
+      await supportingDiscussion(page);
       await expect(discussion(page).locator(".dispute-response")).toHaveCount(2);
-      await expect(page.getByRole("region", { name: "Casey's share", exact: true })).toContainText("Remaining: $26.00");
+      await overview(page);
+      await expect(memberSummary(page, "Casey")).toContainText("Remaining: $26.00");
+      await viewShare(page, "Alex", true);
       await expect(page.locator(".detail .balance")).toContainText("$54.00");
       await expect(page).toHaveURL(new URL(f.address, f.origin).toString());
     }
@@ -155,7 +164,10 @@ test("persistent in-app reminders deep-link to the expense and extensions resche
     const item = f.alex.getByRole("form", { name: `Mark notification #${notice.id} read`, exact: true }).locator("..");
     await expect(item).toContainText("A recorded share is due.");
     await item.getByRole("link", { name: "Open related record", exact: true }).click();
-    await expect(f.alex).toHaveURL(new URL(f.address, f.origin).toString());
+    await expect(f.alex).toHaveURL(new URL(`/groups/${f.groupId}?expense=${f.expenseId}`, f.origin).toString());
+    await viewShare(f.alex, "Alex", true);
+    await showPayments(f.alex);
+    await showPayments(f.alex);
     const extension = f.alex.getByRole("region", { name: "Alex's due date", exact: true });
     const future = new Date(Date.now() + 10 * 86_400_000);
     const later = new Date(future.getTime() - future.getTimezoneOffset() * 60_000).toISOString().slice(0, 16);
@@ -185,6 +197,7 @@ test("exit retains only direct history, permits historical settlement and export
     const unrelated = (await post(f.sam, `/groups/${f.groupId}/expenses`, {
       description: "Unrelated future-only scope", total_minor: 9000, participant_ids: f.members.slice(1), remainder_policy: "PAYER",
     })).id;
+    await overview(f.alex);
     f.alex.once("dialog", d => d.accept());
     await f.alex.getByRole("button", { name: "Exit group", exact: true }).click();
     await expect(f.alex).toHaveURL(f.origin + "/");
@@ -192,6 +205,8 @@ test("exit retains only direct history, permits historical settlement and export
     await f.alex.getByRole("button").filter({ hasText: f.description }).click();
     await expect(f.alex).toHaveURL(new URL(`/history?expense=${f.expenseId}`, f.origin).toString());
     await expect(f.alex.getByText("You are viewing directly involved pre-exit history.", { exact: false })).toBeVisible();
+    await viewShare(f.alex, "Alex", true);
+    await showPayments(f.alex);
     await expect(discussion(f.alex).getByLabel("Disputed amount (USD)")).toHaveCount(0);
     await share(f.alex).getByLabel("Payment amount (USD)").fill("1.00");
     await share(f.alex).getByRole("button", { name: "Report $1.00 paid", exact: true }).click();
@@ -214,6 +229,7 @@ test("exit retains only direct history, permits historical settlement and export
     await f.alex.goto(`/groups/${f.groupId}?expense=${unrelated}`);
     await expect(f.alex.getByRole("alert")).toContainText("do not have access");
     await expect(f.alex.getByRole("heading", { name: "Unrelated future-only scope" })).toHaveCount(0);
+    await overview(f.sam);
     await f.sam.getByLabel("Invite username").fill("alex");
     await f.sam.getByRole("button", { name: "Send invitation", exact: true }).click();
     await expect(f.sam.getByRole("status")).toContainText("Invitation saved.");
@@ -263,6 +279,7 @@ test("lost final consent recovers one redistribution after reload", async ({ bro
 
 test("an unfinished expense save cannot reset a later draft", async ({ browser }) => {
   const f = await fixture(browser);
+  await overview(f.sam);
   let release!: () => void;
   const delayed = new Promise<void>(resolve => { release = resolve; });
   let committed!: () => void;
@@ -306,7 +323,7 @@ test("a former participant returns from mock payment to the authorized historica
     const first=(await post(f.sam,`/shares/${sid}/payments`,{amount_minor:1000})).id;
     await post(f.alex,`/payments/${first}/confirm`,{amount_minor:1000});
     await post(f.sam,`/groups/${f.groupId}/exit`,{});
-    await f.sam.goto(`/history?expense=${eid}`);
+    await f.sam.goto(`/history?expense=${eid}&share=${sid}`);
     const own=f.sam.getByRole("region",{name:"Sam's share",exact:true});
     await own.getByLabel("Payment amount (USD)").fill("5.00");
     await f.sam.context().route("https://pay.example.test/**",route => route.fulfill({contentType:"text/html",body:"Mock handoff only"}));
@@ -318,9 +335,9 @@ test("a former participant returns from mock payment to the authorized historica
     await f.sam.evaluate(() => window.dispatchEvent(new Event("focus")));
     const dialog=f.sam.getByRole("dialog",{name:"Did you transfer $5.00 to Alex?",exact:true});
     await expect(dialog).toBeVisible();
-    await expect(dialog.getByRole("link",{name:"Review original expense",exact:true})).toHaveAttribute("href",`/history?expense=${eid}`);
+    await expect(dialog.getByRole("link",{name:"Review original expense",exact:true})).toHaveAttribute("href",`/history?expense=${eid}&share=${sid}`);
     await dialog.getByRole("button",{name:"Transferred, report $5.00",exact:true}).click();
-    await expect(f.sam).toHaveURL(new URL(`/history?expense=${eid}`,f.origin).toString());
+    await expect(f.sam).toHaveURL(new URL(`/history?expense=${eid}&share=${sid}`,f.origin).toString());
     await expect(own).toContainText("Awaiting confirmation: $5.00");
     await expect(own).toContainText("Remaining: $20.00");
     expect((await read()).shares[0].payments).toHaveLength(2);

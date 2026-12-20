@@ -192,3 +192,53 @@ The integrated source checkpoint is 01ed64c4501508b30a3d3a33ac021f12c799496b
 on codex/complete-mvp. A following documentation-only checkpoint records this
 identifier and verification history. These are local commits; no push or
 deployment was performed.
+
+
+## Integrated UX update, 2026-12-19
+
+This is an interaction improvement across the delivered slices, not a new stage.
+- Slice 2: compact ExpenseOverview and explicit Share detail navigation; member
+  allocations and remaining balances share one summary instead of repeated lists.
+- Slice 3: ResolutionWorkspace combines claim, progress, role-specific next actions,
+  recipient waiver, explicit redistribution preparation/publication and discussion.
+  A Dispute automatically presents its context, never an automatic vote or debt.
+- Slices 1/4/5: report/receipt/rejection, dates/extensions, reminders, historical
+  settlement, private records, rejoin and export retain their APIs and semantics.
+- Reused React/TypeScript, History API and existing Session/SQL backend; no new
+  library, infrastructure, migration or endpoint. New files: ledgerNavigation.ts,
+  ExpenseOverview.tsx, ResolutionWorkspace.tsx. Changed Ledger/ShareView,
+  ProposalsPanel, ActionForm preview and PaymentReturn's detail destination.
+- Tradeoff: query-addressed pages fit the existing server routes and avoid a router
+  migration. Context is derived from existing immutable records rather than a new
+  database draft table. Group forms remain mounted/hidden across local navigation;
+  resource-scoped sessionStorage retains existing financial-operation drafts.
+  ExpenseForm also persists the actor/group draft through reload; its pending-save
+  guard remains to prevent a late acknowledgement wiping a newer draft.
+- Publish requires chosen path, exact amount preview, affected-member review and
+  explicit confirmation. Server-side permissions, balance checks, locks, audit,
+  idempotency and atomic execution are unchanged.
+- Limits: no guessed redistribution, automatic vote/consent, concurrent Proposal
+  policy change or disputed-balance recalculation. Existing one-active Proposal,
+  legacy privacy and post-exit write restrictions remain.
+- Tests: resolution-workspace.spec.ts covers debtor-led publication with recipient
+  NO, separate consent, linked waiver/settlement discussion, compact pages, URL
+  recovery/drafts, mobile and private/cross-group deep links. Existing browser
+  tests use explicit navigation while retaining financial/security assertions.
+- Final verification: full backend pytest (185 passed in 249.02s), full Edge
+  Playwright suite (42 passed in 6.0m, one worker), TypeScript typecheck and
+  production build (47 modules) passed. Commands: python -m pytest -q --tb=short
+  -p no:cacheprovider; npm.cmd --prefix frontend run test:e2e -- --workers=1;
+  npm.cmd --prefix frontend run typecheck; npm.cmd --prefix frontend run build.
+- Earlier runs identified hidden-history navigation assertions and the need for
+  a fresh detail read on entry. A fixture Session GET connection reset and a
+  later long host/database interruption were followed by a complete passing
+  rerun. Only the synthetic fixture's idempotent Session GET has one bounded
+  network retry; production/financial requests and test timeouts were unchanged.
+- Both isolated test databases had zero leftover UUID schemas. The owned native
+  temporary PostgreSQL cluster was stopped/removed and test ports released.
+  No actual development DB, .env, Docker volume or generated production asset
+  was modified. Backend, migrations, dependencies and configuration hashes match
+  the baseline. Source was tested in a writable mirror and hash-checked back.
+- Base commit: 6b4e5b5 on codex/complete-mvp. This UX update remains uncommitted
+  for owner review. No commit, push, deployment or development-server restart
+  was performed. Git diff --check and integrity checks passed.

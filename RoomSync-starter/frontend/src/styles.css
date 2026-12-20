@@ -111,3 +111,22 @@ time { font-size: .8rem; margin-left: 6px; }
   .masthead div { padding-inline: 15px; }
   .panel { padding: 16px; }
 }
+
+[hidden], aside[hidden] { display: none !important; }
+.workspace.detail-page { grid-template-columns: minmax(0, 1fr); max-width: 850px; margin-inline: auto; }
+.detail-navigation { display: flex; flex-wrap: wrap; gap: 12px; padding-block: 16px; }
+.detail-navigation a, .important-actions a { color: var(--forest); overflow-wrap: anywhere; }
+.share-summaries { list-style: none; padding: 0; display: grid; gap: 10px; }
+.share-summaries li { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; padding: 14px; border: 1px solid var(--line); border-radius: 10px; }
+.important-actions, .resolution-entry { border-top: 1px solid var(--line); margin-top: 18px; padding-top: 16px; }
+.resolution-workspace { margin-block: 20px; display: grid; gap: 16px; }
+.resolution-progress { padding: 16px; background: #eaf0e4; border-radius: 12px; }
+.resolution-paths > div { border: 1px solid var(--line); border-radius: 10px; padding: 14px; margin-top: 10px; }
+.resolution-workspace h5 { margin: 6px 0; font-size: 1rem; }
+.supporting-discussion summary, .activity summary { cursor: pointer; font-weight: 650; }
+.resolution-workspace p, .resolution-entry p { margin-block: 8px; }
+
+.allocation-values { display: flex; gap: 16px; align-items: baseline; color: var(--ink); }
+
+.payment-schedule { margin-block: 16px; }
+.payment-schedule > summary { cursor: pointer; font-weight: 650; }

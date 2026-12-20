@@ -251,3 +251,21 @@ audit history, migration, local startup and example configuration. Run applicabl
 tests, report deferred scenarios, and keep design and acceptance docs current.
 The live payment provider and final URL policy require owner confirmation before
 any live links are configured.
+
+
+## Integrated navigation and resolution UX regression (2026-12-19)
+
+| ID | Scenario | Independent expected outcome |
+| --- | --- | --- |
+| U01 | Four-account expense overview -> Share -> workspace -> back/reload | Overview contains original allocations, remaining/status summaries and important tasks; no full report/dispute/waiver/date/Activity blocks. Each detail URL keeps the exact Expense and Share. |
+| U02 | Debtor submits an Open dispute | Its linked workspace appears automatically; original claim/current balance/next paths are visible. No Proposal, vote, consent or financial adjustment is created automatically. |
+| U03 | Jordan is creator, Alex debtor, Sam recipient; Alex publishes exact -$5/+2.50/+2.50 | Alex publishes without recipient authorization. Sam NO plus the other three YES approves the vote. Remaining stays $7 until Alex accepts and Casey/Jordan individually consent; execution yields $2/$27.50/$27.50 with cash still $18. |
+| U04 | Recipient waiver in the same workspace, then final receipt | Claim $5 and cash $18 survive waiver $5 (remaining $2), then cash $20/waiver $5/remaining $0. Thread stays Open; reload retains responses and permits a new authorized response, but no new dispute. |
+| U05 | Unpublished Expense/proposal, response/payment/waiver drafts; polling, reload and navigation | Account/resource-scoped drafts and uncertain keys survive supported recovery paths. No background read or page navigation submits financial commands. Explicit publication reviews exact affected members and requires confirmation. |
+| U06 | 390 x 844 long group name and workspace | Navigation and buttons remain readable without horizontal overflow. |
+| U07 | Wrong Share/Expense pair; group outsider; private legacy link | No fallback to another Share or disclosure. Original two-party privacy remains; private legacy workspaces offer no group redistribution. Group creator has no special financial controls. |
+
+Executable evidence: frontend/tests/resolution-workspace.spec.ts plus the updated
+existing 38 browser cases. Existing payment, lifecycle, waiver, reminder, exit,
+export, mobile and draft assertions are retained and navigate through the new
+explicit entries. No fixture uses the development database or real links.

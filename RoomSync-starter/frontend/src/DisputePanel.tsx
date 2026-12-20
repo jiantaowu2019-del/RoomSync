@@ -78,8 +78,8 @@ function TerminalActions({ actorId, share, thread, busy, close }: {
   </div>;
 }
 
-export function DisputePanel({ actorId, share, groupVisible, busy, save, close }: {
-  actorId: number; share: Share; groupVisible: boolean; busy: boolean; save: SaveStatement; close: CloseDispute;
+export function DisputePanel({ actorId, share, groupVisible, busy, save, close, discussionCollapsed = false }: {
+  actorId: number; share: Share; groupVisible: boolean; busy: boolean; save: SaveStatement; close: CloseDispute; discussionCollapsed?: boolean;
 }) {
   const active = share.disputes.find(thread => thread.id === share.active_dispute_id);
   const latest = share.disputes.at(-1);
@@ -106,6 +106,8 @@ export function DisputePanel({ actorId, share, groupVisible, busy, save, close }
       <p>Balance when opened: {money(thread.outstanding_at_open_minor)}</p>
       <p>Opened by {thread.opened_by_name} <time dateTime={thread.created_at}>{new Date(thread.created_at).toLocaleString()}</time></p>
       <p className="statement-body">{thread.reason}</p>
+      <details className="discussion-records" open={!discussionCollapsed && thread.status === "OPEN"}>
+        <summary>Supporting discussion ({thread.responses.length} responses)</summary>
       <ol className="dispute-responses">{thread.responses.map(response => <li className="dispute-response" key={response.id}>
         <strong>{response.author}</strong><time dateTime={response.created_at}>{new Date(response.created_at).toLocaleString()}</time>
         <p className="statement-body">{response.body}</p>
@@ -117,6 +119,7 @@ export function DisputePanel({ actorId, share, groupVisible, busy, save, close }
       </p>}
       {party && <StatementForm actorId={actorId} path={`/disputes/${thread.id}/responses`}
         opening={false} available={thread.status === "OPEN"} remaining={share.outstanding_minor} busy={busy} save={save} />}
+      </details>
       {debtor && <TerminalActions actorId={actorId} share={share} thread={thread} busy={busy} close={close} />}
     </section>)}
   </section>;

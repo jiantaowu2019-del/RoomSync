@@ -1,3 +1,4 @@
+import { showPayments, viewShare, overview, supportingDiscussion } from "./navigation";
 import { expect, test, type Browser, type Page } from "@playwright/test";
 
 test.setTimeout(60_000);
@@ -40,10 +41,11 @@ async function fixture(browser: Browser, legacy = false) {
       participant_ids: memberIds, remainder_policy: "PAYER",
     });
   }
-  const address = (legacy ? "/history" : "/groups/" + groupId) + "?expense=" + expense.id;
-  await Promise.all([alex.goto(address), sam.goto(address)]);
-  await expect(share(sam)).toContainText("Remaining: $30.00");
   const detail = await (await sam.request.get(origin + "/api/expenses/" + expense.id)).json();
+  const address = (legacy ? "/history" : "/groups/" + groupId) + "?expense=" + expense.id + "&share=" + detail.shares[0].id + "&view=resolution";
+  await Promise.all([alex.goto(address), sam.goto(address)]);
+  await showPayments(alex); await showPayments(sam);
+  await expect(share(sam)).toContainText("Remaining: $30.00");
   return { alex, sam, origin, groupId, expenseId: expense.id, shareId: detail.shares[0].id, address };
 }
 
@@ -149,10 +151,14 @@ test("a settled share keeps its dispute after selecting a same-named food expens
     const fields = { description: "food", total_minor: 10000, participant_ids: memberIds, remainder_policy: "PAYER" };
     const older = await post(alex, `/groups/${group.id}/expenses`, fields);
     const food = await post(sam, `/groups/${group.id}/expenses`, fields);
-    const address = `/groups/${group.id}?expense=${food.id}`;
+    const foodDetail = await (await sam.request.get(origin + `/api/expenses/${food.id}`)).json();
+    const foodShareId = foodDetail.shares.find((s: { debtor: string }) => s.debtor === "Alex").id;
+    const address = `/groups/${group.id}?expense=${food.id}&share=${foodShareId}&view=resolution`;
     for (const page of [alex, sam]) {
       await page.goto(`/groups/${group.id}?expense=${older.id}`);
       await page.locator(".expense-item").filter({ hasText: "Paid by Sam" }).click();
+      await viewShare(page, "Alex", true);
+      await showPayments(page);
       await expect(page.getByRole("region", { name: "Alex's share", exact: true })).toBeVisible();
     }
     const alexShare = (page: Page) => page.getByRole("region", { name: "Alex's share", exact: true });
@@ -293,6 +299,7 @@ for (const legacy of [false, true]) {
         await expect(thread(casey)).toContainText("Visible response");
         await expect(thread(casey).getByLabel("Response", { exact: true })).toHaveCount(0);
         await expect(thread(casey).getByLabel("Disputed amount (USD)")).toHaveCount(0);
+        await casey.getByText("Expense activity", { exact: true }).click();
         await expect(casey.getByText("responded to a dispute", { exact: false })).toBeVisible();
       }
       const response = await casey.request.post(origin + `/api/disputes/${disputeId}/responses`, {

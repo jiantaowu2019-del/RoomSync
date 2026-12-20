@@ -47,6 +47,22 @@ Load the same environment in that second terminal first. No email, SMS or OS
 push is sent. ROOMSYNC_REMINDER_WORKER=0 disables the web worker if deliberately
 using a separate local CLI; it is enabled by default without changing .env.
 
+## Navigation for the current interface
+
+An Expense initially opens a compact overview. Select View <member>'s share to
+open its payments, waiver/date history and settlement actions. Select Resolution
+workspace to open/review an issue; submitting a Dispute automatically presents
+this linked context. Select Choose recipient waiver for the waiver steps, or
+Prepare redistribution proposal, enter the exact changes, review the preview,
+check the acknowledgement and confirm Publish for voting. Proposals are in this
+same workspace. Expand supporting discussion/history when needed.
+
+Use Back to expense overview to switch members, create another Expense, invite
+or exit. Full Expense activity is expandable in detail. Existing notification
+links may open the overview; Important actions leads to the correct resolution.
+Each group/history URL preserves Expense/Share identity across reload. These UI
+steps do not change any expected amounts or permissions in the walkthrough below.
+
 ## 1. Identity, invitations and original expense
 
 1. Sign in separately as alex/sam/casey/jordan. Alex creates a fresh group named
@@ -173,3 +189,31 @@ active member and no valid invitation has no automatic membership recovery;
 original historical settlement rights remain. The creator
 is not automatically replaced; an active member may invite the original creator
 back. Rejoining needs authorization and never duplicates financial records.
+
+
+## Focused UX acceptance with four independent profiles
+
+1. Use four separate browser profiles, not four tabs sharing one Session. Jordan
+   creates a fresh group and invites Alex, Sam and Casey; all accept. Sam posts a
+   fresh $100 expense split four ways. Alex reports $18 and Sam confirms: Alex
+   owes $7, Casey/Jordan $25 each, total $57.
+2. On the overview, verify compact allocations/remaining/status and no expanded
+   report/dispute/date/history forms. Select View Alex's share -> Resolution
+   workspace. Alex opens a $5 dispute; context appears without any Proposal/vote.
+3. As Alex, select Prepare redistribution proposal. Enter Alex -5.00, Casey
+   +2.50, Jordan +2.50 and a reason. Preview, reload and navigate back/forward:
+   draft survives and balances stay $7/$25/$25. Review affected members, check the
+   acknowledgement and explicitly confirm Publish.
+4. Sam votes NO; Alex, Casey and Jordan vote YES. Group approval is final but
+   changes no money. Alex accepts the exact resolution; Casey and Jordan each
+   explicitly consent. Execution gives $2/$27.50/$27.50, total $57; cash stays
+   $18. Jordan's creator status grants no extra financial operation.
+5. In another fresh expense with the same $18-confirmed/$7-remaining setup,
+   open a $5 dispute and choose Recipient waiver as Sam. Waive $5 with a reason:
+   Alex remaining $2, cash $18, waiver $5, original claim $5 and Open. A final $2
+   report/confirmation settles only Alex (cash $20); reload the workspace and
+   add an authorized response. Other unpaid Shares keep the Expense Open.
+6. Repeat navigation on 390 x 844. Also open an existing old expense: its original
+   IDs/history remain, and the workspace is derived without rebuilding records.
+   A nonmember's deep link must reveal no content. Private legacy bills remain
+   two-party and have no group redistribution option.

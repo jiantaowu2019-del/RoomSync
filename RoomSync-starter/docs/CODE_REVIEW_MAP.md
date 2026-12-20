@@ -615,7 +615,7 @@ invalid payload 422, and a state/key conflict 409.
 | `roomsync_session` | `http.login` -> `session_token_hash` -> `auth.viewer` -> `http.logout` |
 | `groupId`, `creator_id` | `App` -> `groups.require_group/invite`; check payment roles separately |
 | `participant_ids`, `remainder_policy` | `ExpenseForm` -> `NewGroupExpense` -> `validate_group_participants` -> `equal_allocations/add_allocations` |
-| `selected`, `requestedExpense`, `?expense=` | `Ledger.openLedger` -> scope check -> replaceState -> initial Effect/refresh |
+| `selected`, `requestedExpense`, `?expense=`, `share`, `view=resolution` | `ledgerNavigation` -> `Ledger.openLedger` resource check -> `selectedShare` -> overview/detail/workspace; pushState/popstate with fresh reads |
 | `debtor_id`, `recipient_id` | Share row -> `authorize_share/authorize_payment` or dispute authorization helpers |
 | `outstanding_minor`, `confirmed_minor` | `share_balances` -> `ledger.expense_detail/share_status` -> `ShareView` |
 | `waived_minor`, `delta_minor`, `waivers` | migration 004 -> `adjustments.waive/attach_history` -> View / `ShareView`; never infer cash from remaining |
@@ -646,3 +646,44 @@ external page -> PaymentReturn -> readJumpExpense (verify original identities
 and latest resource access) -> visibleExpenseAddress (group when viewer_active,
 otherwise history) -> explicit report using the original durable operation key.
 The former-member browser case in complete-mvp.spec.ts follows this whole path.
+
+
+## F. Current expense and resolution navigation walkthrough
+
+This changes presentation of the fictional dataset above, not its financial facts.
+Expense 50 -> /groups/10?expense=50 shows the compact member summary. Sam's Share
+70 -> &share=70 shows only that Share's reports, decisions, waiver/date history.
+&share=70&view=resolution joins Dispute history and its linked Proposals in one
+workspace. Former direct parties use the same query under /history; the API's
+expense_viewers still decides which records may be read.
+
+Call chain: ExpenseOverview link -> followLedger/navigateLedger ->
+useLedgerLocation -> Ledger selectedShare validation -> ShareView ->
+ResolutionWorkspace -> active dispute/proposal and role-specific next actions.
+The existing expense_detail balance query is reused; navigation derives no new
+financial balance. Legacy expense-only URLs still open the compact overview.
+
+Creation: StatementForm -> Ledger.saveStatement -> submitStatement with the same
+operation key -> existing Dispute API transaction -> fresh Expense -> navigate to
+its exact Share workspace. Rendering the workspace creates no database record.
+Path choice is tab-local, keyed by actor/Expense/Share/active Dispute. Proposal
+fields use ActionForm's durable draft; its preview displays exact before/after
+amounts and recipient. Explicit review + Publish -> unchanged Proposal API.
+The server remains authoritative for access, role, latest balance and execution.
+
+Sam and Alex can propose for Sam's Share because they are its debtor/recipient,
+not because either is group creator. A voter or increased debtor enters through
+Important actions -> Review proposal, sees the same terms, and performs only the
+existing permitted vote/consent actions. A waiver remains a Share adjustment;
+opening/closing discussion and choosing paths never changes money. Full history
+is retained within the Share/workspace rather than spread over the overview.
+
+PaymentReturn now uses the latest visible group/history address plus the original
+Share ID for Review/recovery/success. It retains the same actor/Expense/Share/key
+checks. Refresh, popstate and foreground reads preserve that URL; a late read for
+a different Expense cannot silently replace the selection.
+
+ExpenseForm draft key: roomsync:expense-draft:<actorId>:<groupId>. Description,
+amount, participants and remainder policy survive tab reload and local navigation.
+This is distinct from the expense POST fingerprint/key used to recover an
+uncertain creation; editing a draft never submits or changes a posted expense.

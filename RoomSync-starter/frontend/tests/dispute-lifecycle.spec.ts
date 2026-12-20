@@ -1,3 +1,4 @@
+import { showPayments, viewShare, overview, memberSummary, supportingDiscussion } from "./navigation";
 import { expect, test, type Browser, type Page } from "@playwright/test";
 
 test.setTimeout(60_000);
@@ -50,8 +51,9 @@ async function fixture(browser: Browser) {
       await post(sam, `/disputes/${disputeId}/responses`, { body });
     }
     await post(sam, `/shares/${shareId}/waivers`, { amount_minor: 300, reason: "Voluntary three dollar waiver." });
-    const address = `/groups/${groupId}?expense=${expenseId}`;
+    const address = `/groups/${groupId}?expense=${expenseId}&share=${shareId}&view=resolution`;
     await Promise.all(pages.map(page => page.goto(address)));
+    for (const page of pages) await showPayments(page);
     await expect(share(alex)).toContainText("Remaining: $4.00");
     return { pages, alex, sam, casey, jordan, shareId, disputeId, expenseId, origin, address, getDetail };
   } catch (error) {

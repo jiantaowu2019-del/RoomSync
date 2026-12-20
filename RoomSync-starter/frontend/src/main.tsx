@@ -7,13 +7,15 @@ import { useAutoRefresh } from "./useAutoRefresh";
 import { PaymentReportForm } from "./PaymentReportForm";
 import { PaymentReturn } from "./PaymentReturn";
 import { reportPayment, type PaymentDraft } from "./paymentDraft";
-import { DisputePanel, type SaveStatement } from "./DisputePanel";
+import { type SaveStatement } from "./DisputePanel";
 import { submitStatement, type StatementDraft } from "./statementDraft";
 import { WaiverForm, type SaveWaiver } from "./WaiverForm";
 import { submitWaiver, type WaiverDraft } from "./waiverDraft";
 import { submitClosure, type ClosureDraft } from "./disputeLifecycle";
 import { ActionForm, submitCommand, type SaveCommand } from "./ActionForm";
-import { ProposalsPanel } from "./ProposalsPanel";
+import { ResolutionWorkspace } from "./ResolutionWorkspace";
+import { ExpenseOverview } from "./ExpenseOverview";
+import { detailAddress, followLedger, navigateLedger, useLedgerLocation } from "./ledgerNavigation";
 import { DuePanel } from "./DuePanel";
 import { NotificationsPage } from "./NotificationsPage";
 import "./styles.css";
@@ -89,7 +91,10 @@ function Ledger({ session, groupId, onLogout }: {
   const [busy, setBusy] = useState(true);
   const pending = useRef(new Map<string, string>());
   const selectedId = selected?.id;
-  const [requestedExpense] = useState(() => Number(new URLSearchParams(window.location.search).get("expense")));
+  const location = useLedgerLocation();
+  const requestedExpense = location.expenseId;
+  const selectedShare = selected?.shares.find(share => share.id === location.shareId);
+  const inDetail = location.shareId !== null || location.resolution;
 
   const openLedger = useCallback(async (id?: number, signal?: AbortSignal) => {
     const [detail, expenses] = await Promise.all([
@@ -100,18 +105,17 @@ function Ledger({ session, groupId, onLogout }: {
     const expense = nextId === undefined ? null : await api<Expense>("/expenses/" + nextId, { signal });
     if (signal?.aborted) return;
     if (expense && (groupId === null ? !expenses.some(row => row.id === expense.id) : expense.group_id !== groupId)) throw new ApiError(404, "Expense not found in this ledger.");
-    if (expense) {
-      const address = new URL(window.location.href);
-      if (address.searchParams.get("expense") !== String(expense.id)) {
-        address.searchParams.set("expense", String(expense.id));
-        window.history.replaceState(window.history.state, "", address);
-      }
+    const currentExpense = new URLSearchParams(window.location.search).get("expense");
+    if (expense && currentExpense !== null && Number(currentExpense) !== expense.id) return expense;
+    if (expense && currentExpense === null) {
+      navigateLedger(detailAddress(expense.id), true);
     }
     setGroup(detail);
     setRows(expenses);
     setSelected(expense);
     setAvailable(true);
     setError("");
+    return expense;
   }, [groupId]);
 
   const handleReadError = useCallback((error: unknown) => {
@@ -127,11 +131,13 @@ function Ledger({ session, groupId, onLogout }: {
 
   useEffect(() => {
     const initial = new AbortController();
-    openLedger(Number.isSafeInteger(requestedExpense) && requestedExpense > 0 ? requestedExpense : undefined, initial.signal)
+    setBusy(true);
+    if (requestedExpense === -1) { handleReadError(new ApiError(404, "Expense not found.")); setBusy(false); return; }
+    openLedger(requestedExpense !== null && requestedExpense !== -1 ? requestedExpense : undefined, initial.signal)
       .catch(error => { if (!initial.signal.aborted) handleReadError(error); })
       .finally(() => { if (!initial.signal.aborted) setBusy(false); });
     return () => initial.abort();
-  }, [openLedger, handleReadError, requestedExpense]);
+  }, [openLedger, handleReadError, requestedExpense, location.shareId, location.resolution]);
 
   const refresh = useCallback(async (signal?: AbortSignal) => {
     try {
@@ -201,6 +207,7 @@ function Ledger({ session, groupId, onLogout }: {
         if (error instanceof ApiError && error.status === 422) sessionStorage.removeItem(storageKey);
         throw error;
       }
+      navigateLedger(detailAddress(result.id));
       await openLedger(result.id);
       sessionStorage.removeItem(storageKey);
     });
@@ -225,7 +232,11 @@ function Ledger({ session, groupId, onLogout }: {
   async function saveStatement(path: string, draft: StatementDraft) {
     return run(async () => {
       await submitStatement(session.viewer.id, path, draft);
-      await openLedger(selectedId);
+      const latest = await openLedger(selectedId);
+      if (path.endsWith("/disputes") && latest && new URLSearchParams(window.location.search).get("expense") === String(latest.id)) {
+        const shareId = Number(path.split("/")[2]);
+        navigateLedger(detailAddress(latest.id, shareId, true));
+      }
     });
   }
 
@@ -271,7 +282,7 @@ function Ledger({ session, groupId, onLogout }: {
       <div className="ledger-heading">
         <h1>{groupId === null ? "Historical expenses" : group?.name ?? (busy ? "Loading group…" : "Group unavailable")}</h1>
         <div className="group-heading">
-          {group && <nav aria-label="Group shortcuts">
+          {group && !inDetail && <nav aria-label="Group shortcuts">
             <button type="button" className="quiet" onClick={() => focusSection("new-expense-heading")}>New expense</button>
             <button type="button" className="quiet" onClick={() => focusSection("expense-list-heading")}>View expenses</button>
           </nav>}
@@ -288,13 +299,13 @@ function Ledger({ session, groupId, onLogout }: {
     </div>
     {error && <p className="error" role="alert">{error}</p>}
     {notice && <p role="status">{notice}</p>}
-    {groupId !== null && <ActionForm actorId={session.viewer.id} path={`/groups/${groupId}/exit`} available={group !== null}
+    {groupId !== null && !inDetail && <ActionForm actorId={session.viewer.id} path={`/groups/${groupId}/exit`} available={group !== null}
       busy={busy} save={saveCommand} label="Exit group" build={() => ({})}
       confirmation="Exit immediately? Your outstanding debts and directly involved history remain. Any unexecuted proposal whose electorate includes you will be cancelled. You need a new invitation to rejoin." />}
     {groupId === null && <a className="secondary" href="/api/history/export" download>Export history JSON</a>}
     {!available && !error && <p>Loading expenses…</p>}
-    {available && <div className="workspace">
-      <aside>
+    {available && <div className={inDetail ? "workspace detail-page" : "workspace"}>
+      <aside hidden={inDetail}>
         {group?.can_invite && <section className="panel">
           <h2>Invite a member</h2>
           {!group.creator_active && <p>The creator has left. Active members may invite the original creator back; other invitations require the active creator.</p>}
@@ -303,33 +314,27 @@ function Ledger({ session, groupId, onLogout }: {
             <button disabled={busy}>Send invitation</button>
           </form>
         </section>}
-        {group && <ExpenseForm key={group.id} members={group.members} payer={session.viewer} busy={busy} save={addExpense} />}
+        {group && <ExpenseForm key={group.id} groupId={group.id} members={group.members} payer={session.viewer} busy={busy} save={addExpense} />}
         <section className="panel expense-list">
           <h2 id="expense-list-heading" tabIndex={-1}>{group ? "Group expenses" : "Historical expenses"}</h2>
           {rows.length === 0 && <p>{busy ? "Loading expenses…" : "No expenses yet."}</p>}
           {rows.map(row => <button type="button" key={row.id} className="expense-item"
             aria-current={selected?.id === row.id ? "true" : undefined} disabled={busy}
-            onClick={() => void run(() => openLedger(row.id))}>
+            onClick={() => navigateLedger(detailAddress(row.id))}>
             <span>{row.description}<small>Paid by {row.original_payer}{row.group_name ? ` · ${row.group_name}` : ""}</small></span>
             <span>{money(row.total_minor)}{badge(row.status)}</span>
           </button>)}
         </section>
       </aside>
       <div>
-        {selected ? <section className="panel detail">
-          <div className="row title"><h2>{selected.description}</h2>{badge(selected.status)}</div>
+        {selected && (location.expenseId === null || selected.id === location.expenseId) ? <section className="panel detail">
+          <div className="row title"><h2 id="detail-heading" tabIndex={-1}>{selected.description}</h2>{badge(selected.status)}</div>
           <a href={`/api/expenses/${selected.id}/export`} download>Export expense JSON</a>
           {selected.group_id !== null && !selected.viewer_active && <p>You are viewing directly involved pre-exit history. Original settlement roles remain; new group actions require an accepted invitation.</p>}
           <dl className="expense-summary">
             <div><dt>Paid by</dt><dd>{selected.original_payer}</dd></div>
             <div><dt>Total paid</dt><dd>{money(selected.total_minor)}</dd></div>
           </dl>
-          <section aria-labelledby="expense-allocations-heading">
-            <h3 id="expense-allocations-heading">Amount per person</h3>
-            <ul className="allocations">{selected.allocations.map(allocation => <li key={allocation.member_id}>
-              <span>{allocation.display_name}</span><strong>{money(allocation.amount_minor)}</strong>
-            </li>)}</ul>
-          </section>
           <div className="balance">
             <span>Total outstanding</span>
             <strong>{money(selected.outstanding_minor)}</strong>
@@ -337,18 +342,23 @@ function Ledger({ session, groupId, onLogout }: {
           {selected.shares.length === 0 && <p>No payments are due for this expense.</p>}
           {selected.shares.length > 0 && !selected.allocations.some(allocation => allocation.member_id === session.viewer.id) &&
             <p>You have no allocation for this expense.</p>}
-          {selected.shares.map(share => <ShareView key={share.id} share={share}
-            actorId={session.viewer.id} expense={selected} report={submitReport}
-            payer={share.debtor_id === session.viewer.id} recipient={share.recipient_id === session.viewer.id}
-            groupVisible={selected.group_id !== null} busy={busy} update={updatePayment} saveStatement={saveStatement} saveWaiver={saveWaiver} closeDispute={closeDispute} saveCommand={saveCommand} />)}
-          <ProposalsPanel expense={selected} actorId={session.viewer.id} busy={busy} save={saveCommand} />
-          <div className="activity">
-            <h3>Activity</h3>
-            <ol>{selected.audit.map(event => <li key={event.id}>
-              <span><strong>{event.actor}</strong> {activity[event.kind] ?? event.kind}</span>
-              <time dateTime={event.created_at}>{new Date(event.created_at).toLocaleString()}</time>
-            </li>)}</ol>
-          </div>
+          {location.invalid || inDetail && !selectedShare ? <section role="alert"><p>This share is unavailable in this expense.</p><a href={detailAddress(selected.id)} onClick={followLedger}>Back to expense overview</a></section>
+            : selectedShare ? <>
+              <nav className="detail-navigation" aria-label="Expense navigation">
+                <a href={detailAddress(selected.id)} onClick={followLedger}>Back to expense overview</a>
+                <a href={detailAddress(selected.id, selectedShare.id)} onClick={followLedger}>Payments and share details</a>
+                <a href={detailAddress(selected.id, selectedShare.id, true)} onClick={followLedger}>Resolution workspace</a>
+              </nav>
+              <ShareView key={selectedShare.id} share={selectedShare}
+                actorId={session.viewer.id} expense={selected} report={submitReport}
+                payer={selectedShare.debtor_id === session.viewer.id} recipient={selectedShare.recipient_id === session.viewer.id}
+                resolution={location.resolution} groupVisible={selected.group_id !== null} busy={busy} update={updatePayment}
+                saveStatement={saveStatement} saveWaiver={saveWaiver} closeDispute={closeDispute} saveCommand={saveCommand} />
+              <details className="activity"><summary>Expense activity</summary><ol>{selected.audit.map(event => <li key={event.id}>
+                <strong>{event.actor}</strong> {activity[event.kind] ?? event.kind}<time>{new Date(event.created_at).toLocaleString()}</time>
+              </li>)}</ol></details>
+            </> : <ExpenseOverview expense={selected} actorId={session.viewer.id} />}
+
         </section> : <section className="panel empty"><p>{busy ? "Loading expense details…" : "No expense selected."}</p></section>}
       </div>
     </div>}
@@ -357,8 +367,8 @@ function Ledger({ session, groupId, onLogout }: {
 
 type Mutate = (path: string, body: object) => Promise<void>;
 
-function ShareView({ share, payer, recipient, groupVisible, busy, update, actorId, expense, report, saveStatement, saveWaiver, closeDispute, saveCommand }: {
-  share: Share; payer: boolean; recipient: boolean; groupVisible: boolean; busy: boolean; update: Mutate;
+function ShareView({ share, payer, recipient, resolution, groupVisible, busy, update, actorId, expense, report, saveStatement, saveWaiver, closeDispute, saveCommand }: {
+  share: Share; payer: boolean; recipient: boolean; resolution: boolean; groupVisible: boolean; busy: boolean; update: Mutate;
   actorId: number; expense: Expense; report: (shareId: number, draft: PaymentDraft) => Promise<boolean>;
   saveStatement: SaveStatement;
   saveWaiver: SaveWaiver;
@@ -367,7 +377,8 @@ function ShareView({ share, payer, recipient, groupVisible, busy, update, actorI
 }) {
   const progress = share.outstanding_minor === 0 ? "SETTLED" : share.confirmed_minor + share.waived_minor > 0 || share.outstanding_minor < share.amount_minor ? "PARTIALLY_SETTLED" : "UNPAID";
   return <section className="share" aria-label={`${share.debtor}'s share`}>
-    <div className="row"><h3>{share.debtor} → {share.recipient}</h3>{badge(progress)}</div>
+    <div className="row"><h3>{payer ? `You (${share.debtor})'s share` : `${share.debtor} → ${share.recipient}`}</h3>{badge(progress)}</div>
+    {payer && <p>{share.debtor} → {share.recipient}</p>}
     {share.payment_pending && badge("PAYMENT_REPORTED")}
     <p>Original share: {money(share.amount_minor)} · Confirmed cash: {money(share.confirmed_minor)}</p>
     <p>Waiver: {money(share.waived_minor)}</p>
@@ -378,9 +389,6 @@ function ShareView({ share, payer, recipient, groupVisible, busy, update, actorI
     </li>)}</ol></details>}
     {share.payment_pending && <p>Awaiting confirmation: {money(share.pending_minor)}</p>}
     <p>Remaining: {money(share.outstanding_minor)}</p>
-    {payer && <PaymentReportForm key={`${share.id}:${share.outstanding_minor}:${share.payment_pending}`}
-      actorId={actorId} expense={expense} share={share} busy={busy} report={report} />}
-    {recipient && <WaiverForm actorId={actorId} share={share} groupVisible={groupVisible} busy={busy} save={saveWaiver} />}
     {share.waivers.length > 0 && <section className="waiver-history" aria-label={`${share.debtor}'s waiver history`}>
       <h4>Waiver history</h4>
       <ol>{share.waivers.map(waiver => <li key={waiver.id}>
@@ -389,6 +397,13 @@ function ShareView({ share, payer, recipient, groupVisible, busy, update, actorI
         <p className="statement-body">{waiver.reason}</p>
       </li>)}</ol>
     </section>}
+    {resolution && <ResolutionWorkspace key={share.active_dispute_id ?? "new"} expense={expense} share={share} actorId={actorId} busy={busy} save={saveCommand}
+      saveStatement={saveStatement} saveWaiver={saveWaiver} close={closeDispute} />}
+    <details className="payment-schedule" open={!resolution}>
+    <summary>Payments and schedule</summary>
+    {payer && <PaymentReportForm key={`${share.id}:${share.outstanding_minor}:${share.payment_pending}`}
+      actorId={actorId} expense={expense} share={share} busy={busy} report={report} />}
+    {recipient && !resolution && <WaiverForm actorId={actorId} share={share} groupVisible={groupVisible} busy={busy} save={saveWaiver} />}
     {share.payments.map(payment => <div className="payment" key={payment.id}>
       <div className="row"><strong>{money(payment.amount_minor)} report</strong>{badge(payment.status)}</div>
       <p>Reported <time dateTime={payment.created_at}>{new Date(payment.created_at).toLocaleString()}</time></p>
@@ -399,8 +414,13 @@ function ShareView({ share, payer, recipient, groupVisible, busy, update, actorI
         ? <Decide payment={payment} groupVisible={groupVisible} busy={busy} update={update} />
         : <p>Waiting for {share.recipient} to confirm receipt.</p>)}
     </div>)}
-    <DisputePanel actorId={actorId} share={share} groupVisible={groupVisible} busy={busy} save={saveStatement} close={closeDispute} />
+    {!resolution && <section className="resolution-entry" aria-label="Resolution summary">
+      <h4>Disputes and resolution</h4>
+      <p>{share.active_dispute_id ? `Dispute #${share.active_dispute_id} is Open. Review its resolution paths and next actions.` : share.disputes.length ? "View preserved dispute and proposal history, or open a linked new dispute when eligible." : "Question this share? Open a dispute to start a guided resolution."}</p>
+      <a className="secondary" href={detailAddress(expense.id, share.id, true)} onClick={followLedger}>Open resolution workspace</a>
+    </section>}
     <DuePanel share={share} actorId={actorId} busy={busy} save={saveCommand} />
+    </details>
   </section>;
 }
 

@@ -650,3 +650,55 @@ key, then uses the latest authorized Expense detail to choose the destination.
 An active viewer returns to /groups/<id>?expense=<id>; a departed direct party
 returns to /history?expense=<id>. Navigation never changes report permissions or
 creates a report without explicit confirmation.
+
+
+## Integrated UX: expense overview, share detail and Resolution Workspace
+
+The owner's 2026-12-19 authorization reorganizes interaction within the existing
+five slices. There is no new product stage, schema, endpoint, financial state,
+permission, reminder policy or dependency.
+
+Navigation reuses the existing group/history HTML entry points:
+- /groups/10?expense=50 is the compact expense overview: payer, total, total
+  outstanding, original member allocations/remaining summaries and important actions.
+- /groups/10?expense=50&share=70 is a single Share detail: payment reports and
+  receipt decisions, waiver history, dates/extensions and a resolution entry.
+- /groups/10?expense=50&share=70&view=resolution opens the linked workspace.
+  Equivalent /history addresses preserve private legacy/former-member scope.
+
+ledgerNavigation uses pushState/popstate for these pages and replaceState only
+for canonical selection or the same address. No routing library is added. Missing
+or malformed Share IDs never select another Share; Expense API access and the
+Share's membership in that returned Expense are both required. Late reads of a
+previously selected Expense do not overwrite the current URL's resource. Entering a detail/workspace also reads current data. The
+existing focus/12-second polling remains. Group forms stay mounted but hidden on
+Share pages so a navigation round-trip preserves the unfinished Expense form.
+The actor/group-scoped ExpenseForm draft also survives tab refresh.
+Existing actor/resource-scoped sessionStorage keeps payment, statement, waiver,
+closure and command drafts, original payloads and uncertain-operation keys.
+
+ResolutionWorkspace is derived from the existing Share/disputes/proposals; no
+server-side draft or financial fact is inserted merely by opening it. Opening a
+Dispute enters this workspace automatically; it does not publish a Proposal,
+choose redistribution, vote, consent, waive or change balances. The context shows
+the original claim separately from current balance, next actions and two paths:
+1. Recipient waiver: only the existing recipient authorizes a positive waiver.
+   It stays Share-scoped, not retroactively attributed to one historical thread.
+2. Group redistribution: the debtor or recipient explicitly chooses preparation,
+   enters exact signed changes and reason, reviews a live recipient/member/amount
+   preview, checks an acknowledgement and confirms publication. Draft terms start
+   at zero; no allocation is guessed. Existing server validation remains final.
+
+Published Proposals and all required voting/consent/acceptance controls live in
+this same workspace, filtered to its Share's disputes. An approved group vote is
+shown separately from pending personal consent and author acceptance. No extra
+recipient veto is introduced. Discussion is supporting material and may be expanded independently; closing
+controls remain visible outside it. Payment/date records start collapsed in the
+workspace and remain available on Share detail. Historical
+threads/proposals, original claims, responses and terminal decisions remain
+accessible. Settlement does not hide an Open thread or stop authorized responses.
+Full Expense Activity is expandable on detail pages, absent from the overview.
+
+Relevant components: ExpenseOverview, ResolutionWorkspace, ProposalsPanel,
+ActionForm.preview and Ledger/ShareView. Existing API authorization, row locks,
+transaction-bound idempotency and immutable financial histories are unchanged.
